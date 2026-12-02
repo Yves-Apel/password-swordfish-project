@@ -1,0 +1,65 @@
+# Password Swordfish Project – form for bug reports.
+# Licence: see LICENSE and NOTICE (AGPL-3.0-or-later, additional terms per section 7).
+name: Bug report
+description: Something doesn't work as described.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug!
+        **Never post real passwords, e-mail addresses or other personal data** – also not in screenshots or log excerpts.
+        Security problems: please report them privately (Security tab → Report a vulnerability), not here.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown on the About page of your installation.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: PHP and database
+      placeholder: "PHP 8.4, MariaDB 10.11"
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      description: If the problem is in the browser.
+      placeholder: "Firefox 140 on Windows 11"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to …
+        2. Click …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Error messages, wrong results. Screenshots are welcome (without personal data).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: I searched the existing issues.
+          required: true
+        - label: My report contains no real passwords, e-mail addresses or other personal data.
+          required: true

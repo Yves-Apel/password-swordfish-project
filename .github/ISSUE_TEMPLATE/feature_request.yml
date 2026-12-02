@@ -1,0 +1,34 @@
+# Password Swordfish Project – form for ideas.
+# Licence: see LICENSE and NOTICE (AGPL-3.0-or-later, additional terms per section 7).
+name: Feature request
+description: An idea for something new or better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for your idea! Ideas that fit the goals of the project have the best chance: privacy by design, a password generator (not a password manager), simple installation on ordinary web hosting.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to achieve?
+      description: Describe the situation and the goal, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: Optional. Your idea of a solution.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today instead?
+      description: Optional. Workarounds or other tools.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: I searched the existing issues.
+          required: true

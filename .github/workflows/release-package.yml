@@ -1,0 +1,61 @@
+# Password Swordfish Project – builds the server package for every release.
+# Licence: see LICENSE and NOTICE (AGPL-3.0-or-later, additional terms per section 7).
+#
+# When a release is published on GitHub, this workflow:
+#   1. checks that the tag (e.g. v1.0.0) matches PSP_VERSION in app/bootstrap.php,
+#   2. packs the files a server needs into password-swordfish-project-<version>.zip,
+#   3. writes its SHA-256 checksum into a .sha256 file,
+#   4. attaches both files to the release.
+# Tests, development files and GitHub settings are not part of the package.
+name: Release package
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    # Only in the public release repository
+    if: github.repository == 'Yves-Apel/password-swordfish-project'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the files of this release
+        uses: actions/checkout@v4
+
+      - name: Check the version number
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          BASE="${VERSION%%-*}"
+          CODE=$(sed -n "s/^const PSP_VERSION = '\([^']*\)';.*/\1/p" app/bootstrap.php)
+          echo "Tag: $TAG – version in the code: $CODE"
+          if [ "$BASE" != "$CODE" ]; then
+            echo "::error::Tag $TAG does not match PSP_VERSION $CODE in app/bootstrap.php"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Pack the server package
+        run: |
+          NAME="password-swordfish-project-${VERSION}"
+          mkdir -p "build/${NAME}"
+          cp -a app config lang public storage vendor docs \
+                LICENSE NOTICE README.md CHANGELOG.md SECURITY.md \
+                "build/${NAME}/"
+          rm -rf "build/${NAME}/docs/images"
+          cd build
+          zip -r -q -X "${NAME}.zip" "${NAME}"
+          sha256sum "${NAME}.zip" > "${NAME}.zip.sha256"
+          cat "${NAME}.zip.sha256"
+          echo "NAME=${NAME}" >> "$GITHUB_ENV"
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" \
+            "build/${NAME}.zip" "build/${NAME}.zip.sha256" \
+            --clobber

@@ -1,0 +1,40 @@
+# -----------------------------------------------------------------------------
+# Password Swordfish Project – files that must never be committed
+# -----------------------------------------------------------------------------
+
+# Local configuration (database credentials, secret keys).
+# Only the example file and the access guard are tracked.
+/config/*
+!/config/.gitkeep
+!/config/.htaccess
+!/config/config.example.php
+
+# Runtime data written by the application (cache, logs, uploads, sessions).
+/storage/**
+!/storage/.htaccess
+!/storage/*/
+!/storage/*/.gitkeep
+
+# Release archives built for FTP upload.
+/dist/
+*.zip
+
+# Development tooling (dependencies are bundled in /vendor on purpose,
+# so /vendor itself is NOT ignored).
+/node_modules/
+/.phpunit.cache/
+/.php-cs-fixer.cache
+composer.phar
+
+# Editors and operating systems.
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local environment files.
+.env
+.env.*

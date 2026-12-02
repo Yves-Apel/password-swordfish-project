@@ -1,0 +1,13 @@
+# Password Swordfish Project – choices shown when someone opens a new issue.
+# Licence: see LICENSE and NOTICE (AGPL-3.0-or-later, additional terms per section 7).
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/Yves-Apel/password-swordfish-project/security/advisories/new
+    about: Please report security problems privately here, not in a public issue.
+  - name: Question about installation or use
+    url: https://github.com/Yves-Apel/password-swordfish-project/discussions
+    about: Ask in Discussions. Issues are for bugs and ideas.
+  - name: Installation guide
+    url: https://github.com/Yves-Apel/password-swordfish-project/blob/main/docs/INSTALL.md
+    about: Step-by-step installation, updates and common problems.
