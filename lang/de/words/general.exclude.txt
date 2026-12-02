@@ -1,0 +1,21 @@
+# Words removed from general.txt for this project (one per line).
+# The original list stays unchanged; the generator skips these words and
+# calculates the strength from the remaining number of words.
+# Reason: violent, crude or otherwise unpleasant in a password.
+amtsmissbrauch
+arsch
+attentat
+deppen
+ermorden
+erstochen
+gehasst
+gewehr
+halbnackt
+hassen
+hasst
+kotzen
+nackt
+sargnagel
+seuche
+sterben
+zerstochen

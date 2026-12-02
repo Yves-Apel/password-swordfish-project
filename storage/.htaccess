@@ -1,0 +1,10 @@
+# This directory must never be reachable from the web.
+# The web server's document root should point to /public only;
+# this file is a second line of defence for hosts where that is not possible.
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

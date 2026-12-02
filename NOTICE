@@ -1,0 +1,85 @@
+Password Swordfish Project
+Copyright (C) 2026 Yves Apel
+
+The software is licensed under the GNU Affero General Public License,
+version 3 or later (see LICENSE). This file holds the additional terms
+under section 7 of that licence and the terms for the logos. The licence
+header of every source file points here.
+
+Nothing in this file limits what the GNU Affero General Public License
+allows for the software itself: anyone may run, study, change and share
+it, also commercially. These terms only concern the name and the logos.
+
+Unmodified official releases
+----------------------------
+An unmodified official release is a release published by the copyright
+holder in the project's official repository, with none of its files
+changed. The following are not modifications:
+
+- everything that is set up through the user interface (settings, extra
+  pages, own name and logos under Appearance, the installed app),
+- the configuration file written by the installer,
+- updating to a later official release,
+- removing or replacing the logo and icon files listed below.
+
+Any other change to the files of a release (code, language files,
+styles, images) is a modification: the result is a modified version
+under the GNU Affero General Public License, whose source code must be
+offered to its users (section 13).
+
+Logos
+-----
+The logos in public/assets/img/logo/, the icons in public/assets/favicon/
+and public/favicon.ico are Copyright (C) 2026 Yves Apel.
+All rights reserved.
+
+They are not licensed under the GNU Affero General Public License and
+are not part of the program it covers; they are a separate work that is
+shipped alongside it (see the last paragraph of section 5 of the licence
+on aggregates).
+
+Permission is granted to copy and display the logos and icons,
+unchanged (scaling is fine):
+
+- in installations that run an unmodified official release, and
+- when distributing unmodified official releases, on their own or as
+  part of a package such as a container image, a virtual machine or an
+  installer.
+
+Modified versions must remove or replace the logos and icons. Any other
+use requires the written permission of the copyright holder.
+README.md lists the files and how to replace them.
+
+Name (additional term under section 7(e))
+-----------------------------------------
+Pursuant to section 7(e) of the GNU Affero General Public License, no
+rights under trademark law are granted for the name "Password Swordfish
+Project" or for the logos, except for the following permission:
+installations and distributions of unmodified official releases may use
+the name to identify the software. Modified versions that are
+distributed or offered to others, also over a network, must use their
+own name.
+
+Saying that a version is based on Password Swordfish Project, or that a
+service runs it, is fine.
+
+Commercial services and domain names
+------------------------------------
+Advertising or offering hosting, support, development or other
+commercial services under the name or with the logos (for example
+"Password Swordfish Project hosting"), and using the name in a domain
+name (top-level or second-level domain; subdomains such as
+password-swordfish-project.example.com are not affected), require the
+written permission of the copyright holder. This does not restrict commercial use of the
+software itself under the GNU Affero General Public License.
+
+No obligation
+-------------
+Nobody is required to show the name or the logos: they may always be
+removed. Using them must not suggest that an installation or a version
+is official or endorsed by the copyright holder, unless it is.
+
+Not affiliated with the archived GitHub Swordfish project or Swordfish
+Security.
+
+Third-party components and their licences: docs/THIRD_PARTY.md

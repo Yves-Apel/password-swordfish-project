@@ -1,0 +1,38 @@
+{
+    "_readme": [
+        "Parts list only, see the note in composer.json. Lists the third-party code bundled in /vendor.",
+        "Do not run composer install."
+    ],
+    "content-hash": "76bf512add2e91c149578968e22c380e",
+    "packages": [
+        {
+            "name": "phpmailer/phpmailer",
+            "version": "v7.2.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/PHPMailer/PHPMailer.git",
+                "reference": "v7.2.0"
+            },
+            "require": {
+                "php": ">=5.5.0"
+            },
+            "type": "library",
+            "license": [
+                "LGPL-2.1-only"
+            ],
+            "description": "PHPMailer is a full-featured email creation and transfer class for PHP",
+            "homepage": "https://github.com/PHPMailer/PHPMailer"
+        }
+    ],
+    "packages-dev": [],
+    "aliases": [],
+    "minimum-stability": "stable",
+    "stability-flags": [],
+    "prefer-stable": false,
+    "prefer-lowest": false,
+    "platform": {
+        "php": ">=8.2"
+    },
+    "platform-dev": [],
+    "plugin-api-version": "2.6.0"
+}
