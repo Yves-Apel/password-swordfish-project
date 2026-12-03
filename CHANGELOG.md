@@ -5,10 +5,11 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0] – 2026-12-03
 
-Preparation for the public repository. Nothing changes in the software
-itself.
+The first public release. It contains everything from 0.11.5, the files
+for the public repository and four small corrections. The database does
+not change; an update from 0.11.x only replaces the files.
 
 ### Added
 
@@ -29,10 +30,19 @@ itself.
   PHPMailer, so GitHub can warn about known vulnerabilities. The software
   is still installed without Composer.
 - Screenshots for the README in `docs/images/screenshots/` (demo data).
+- Tests: a locked account gets no passwords from its bookmarks and no
+  answer to mail commands, and nothing is added to its history; after
+  unlocking, the same bookmark works again.
 
 ### Changed
 
-- README: logo and screenshot at the top, a screenshot section, short
+- PHPMailer 7.2.0 → 7.3.0 (maintenance release; among other things, a
+  failed SMTP connection now reports the reason, for example a TLS
+  certificate error, which helps with Settings → E-mail → "Send test
+  e-mail"). Updated in `vendor/phpmailer/`, `composer.json`,
+  `composer.lock`, `docs/THIRD_PARTY.md` and the About page.
+- README: status line for the first public release, link to the website
+  and documentation, logo and screenshot at the top, a screenshot section, short
   installation and update steps, "How this project is built" and links to
   the new files.
 - `SECURITY.md`: only the latest release receives fixes; reports are
@@ -40,6 +50,14 @@ itself.
   are out of scope.
 - Public texts (`docs/ARCHITECTURE.md`, `docs/INSTALL.md`, this changelog)
   use the full project name instead of the short form.
+
+### Fixed
+
+- The link box of a saved bookmark (Bookmarks → "Show link") took the id
+  of its text field from `Math.random()`. It now uses
+  `crypto.getRandomValues()`, as the project's rules require for all
+  randomness. The id never left the page; there was no security risk.
+- `docs/ARCHITECTURE.md` still named version 0.11.0 in its status line.
 
 ## [0.11.5] – 2026-12-02
 

@@ -13,7 +13,7 @@
 declare(strict_types=1);
 
 /** Current application version (Semantic Versioning). */
-const PSP_VERSION = '0.11.5';
+const PSP_VERSION = '1.0.0';
 
 /** Lowest PHP version the application supports. */
 const PSP_MIN_PHP = '8.2.0';

@@ -5,8 +5,8 @@ which rules every part of the code follows. In the code, the short form
 `Psp` / `PSP` names the namespace, constants and prefixes. It is meant for anyone who
 wants to read, review or extend the code.
 
-> Status: version 0.11.0 (pre-release for the long test: password rules,
-> own data export and deletion, enterprise CSV import and batch actions).
+> Status: version 1.0.0, the first public release. The changes of every
+> version are listed in `CHANGELOG.md`.
 
 ## Goals
 

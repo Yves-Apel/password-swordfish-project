@@ -410,7 +410,7 @@ if ($dsn !== '' && str_starts_with($dsn, 'mysql:')) {
         [$key, $value] = array_pad(explode('=', $pair, 2), 2, '');
         $parts[trim($key)] = $value;
     }
-    Config::set([
+    $testConfig = [
         'app' => ['secret' => Crypto::newMasterSecret(), 'url' => 'https://pw.example.com'],
         'db'  => [
             'host'   => $parts['host'] ?? 'localhost',
@@ -420,7 +420,30 @@ if ($dsn !== '' && str_starts_with($dsn, 'mysql:')) {
             'pass'   => $parts['pass'] ?? '',
             'prefix' => 'psptest_',
         ],
-    ]);
+    ];
+    Config::set($testConfig);
+
+    // Calls the bookmark API (/api/g) in a separate PHP process, because
+    // the controller ends the request with exit. Returns the JSON answer.
+    $bookmarkApi = static function (string $key) use ($testConfig): array {
+        $code = 'require ' . var_export(PSP_APP . '/bootstrap.php', true) . ';'
+            . '\Psp\Config::set(json_decode((string) getenv("PSP_TEST_CONFIG"), true));'
+            . '$_SERVER["HTTP_X_BOOKMARK_KEY"] = (string) getenv("PSP_TEST_KEY");'
+            . '$_SERVER["REMOTE_ADDR"] = "192.0.2.10";'
+            . '(new \Psp\Controller\BookmarkPageController())->generate();';
+        $env = ['PSP_TEST_CONFIG' => (string) json_encode($testConfig), 'PSP_TEST_KEY' => $key, 'PATH' => (string) getenv('PATH')];
+        $proc = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+        if (!is_resource($proc)) {
+            return [];
+        }
+        $out = (string) stream_get_contents($pipes[1]);
+        $err = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+        $data = json_decode($out, true);
+        return is_array($data) ? $data : ['raw' => $out . $err];
+    };
     $db = \Psp\Database::get();
     $dropAll = static function () use ($db): void {
         $db->run('SET FOREIGN_KEY_CHECKS = 0');
@@ -578,6 +601,14 @@ if ($dsn !== '' && str_starts_with($dsn, 'mysql:')) {
             && !str_contains($sent[0]['text'] ?? '', 'Mein Profil') && str_contains($sent[0]['text'] ?? '', 'bewusst nicht'));
         check('mail: unknown shortcut gets an explanation', str_contains($sent[1]['text'] ?? '', 'xyz') && str_contains($sent[1]['text'] ?? '', 'pw-info'));
         check('mail: info and errors create no history entries', $historyMail() === 3);
+
+        \Psp\Repository\Users::lock($aliceId);
+        $put('Alice <alice@example.org>', 'pw 20z', "\r\n");
+        $put('Alice <alice@example.org>', 'pw-info', "\r\n");
+        $result = $run();
+        check('mail: a locked account gets no answer and no history entry', $sent === [] && $result['ignored'] === 2
+            && $historyMail() === 3 && $box->mails === [], json_encode($result));
+        \Psp\Repository\Users::unlock($aliceId);
 
         foreach (['limit_single_burst' => '1', 'limit_single_hour' => '1', 'limit_single_day' => '1'] as $k => $v) {
             \Psp\Settings::set($k, $v);
@@ -987,6 +1018,16 @@ if ($dsn !== '' && str_starts_with($dsn, 'mysql:')) {
         $U::lock($lid);
         check('lock: a locked account cannot be locked again', $D::lockBlocker($admin1, $U::find($lid)) === 'admin.users.error_not_active');
         $U::unlock($lid);
+        [, $lockKey] = \Psp\Repository\Bookmarks::create($lid, 'Lock test', null, null, false);
+        $bookmarkHistory = static fn (): int => (int) $db->value("SELECT COUNT(*) FROM {history_batches} WHERE user_id = ? AND source = 'bookmark'", [$lid]);
+        $U::lock($lid);
+        $answer = $bookmarkApi($lockKey);
+        check('lock: a bookmark of a locked account gives no passwords', ($answer['error'] ?? '') === 'invalid'
+            && !isset($answer['passwords']) && $bookmarkHistory() === 0, json_encode($answer));
+        $U::unlock($lid);
+        $answer = $bookmarkApi($lockKey);
+        check('lock: after unlocking the same bookmark works again', ($answer['ok'] ?? false) === true
+            && count($answer['passwords'] ?? []) >= 1 && $bookmarkHistory() === 1, json_encode($answer));
 
         $U::requirePasswordChange($lid);
         check('password change: flag set', (int) $U::find($lid)['must_change_password'] === 1);

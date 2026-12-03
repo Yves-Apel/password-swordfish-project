@@ -410,7 +410,9 @@
     btn.disabled = true;
     postJson(btn.getAttribute('data-bookmark-link'), {}).then(function (data) {
       var box = btn.parentNode;
-      var id = 'bm-url-' + Math.random().toString(36).slice(2);
+      var idBytes = new Uint32Array(2);
+      window.crypto.getRandomValues(idBytes);
+      var id = 'bm-url-' + idBytes[0].toString(36) + idBytes[1].toString(36);
       box.innerHTML = '';
       var row = doc.createElement('div'); row.className = 'row nowrap';
       var input = doc.createElement('input'); input.type = 'text'; input.readOnly = true; input.className = 'mono'; input.id = id; input.value = data.url;

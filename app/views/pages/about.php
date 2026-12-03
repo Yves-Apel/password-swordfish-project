@@ -18,7 +18,7 @@ use Psp\View;
 
 // Component, licence, link. Names and licences are not translated.
 $components = [
-    ['PHPMailer 7.2.0', 'LGPL 2.1', 'https://github.com/PHPMailer/PHPMailer'],
+    ['PHPMailer 7.3.0', 'LGPL 2.1', 'https://github.com/PHPMailer/PHPMailer'],
     ['Roboto, Roboto Mono', 'SIL Open Font License 1.1', 'https://github.com/googlefonts/roboto-classic'],
     ['Material Symbols', 'Apache License 2.0', 'https://github.com/google/material-design-icons'],
     ['EFF Large Wordlist – Electronic Frontier Foundation', 'CC BY 3.0 US', 'https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases'],

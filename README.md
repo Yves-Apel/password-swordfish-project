@@ -7,10 +7,12 @@
 A self-hosted password generator for small groups, with an encrypted
 history, functional bookmarks and passwords by e-mail.
 
+**Website and documentation:** [password-swordfish-project.com](https://password-swordfish-project.com)
+
 ![The generator with a coloured password, more passwords and a strength gauge](docs/images/screenshots/desktop-generator.png)
 
-> **Status:** version 0.11.5, a pre-release before 1.0 in a long test. The
-> code works and is tested. Use it at your own risk.
+> **Status:** version 1.0.0, the first public release. The code works and
+> is tested. Use it at your own risk.
 
 ## What it does
 
