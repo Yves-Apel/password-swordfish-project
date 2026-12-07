@@ -3,15 +3,15 @@
         "Parts list only, see the note in composer.json. Lists the third-party code bundled in /vendor.",
         "Do not run composer install."
     ],
-    "content-hash": "01d4cdd40701ca72416ee9fdec1c4456",
+    "content-hash": "72cc98b137464bebaa21b4b12de638f8",
     "packages": [
         {
             "name": "phpmailer/phpmailer",
-            "version": "v7.3.0",
+            "version": "v7.4.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/PHPMailer/PHPMailer.git",
-                "reference": "v7.3.0"
+                "reference": "v7.4.1"
             },
             "require": {
                 "php": ">=5.5.0"

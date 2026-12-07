@@ -13,16 +13,18 @@ namespace Psp\Generator;
 
 /**
  * Entry point for server-side generation: picks the generator for the
- * mode of the options ("random" or "memorable").
+ * mode of the options ("random", "memorable" or "uuid").
  */
 final class Passwords
 {
     /** @param array<string, mixed> $options */
     public static function generate(array $options): string
     {
-        return ($options['mode'] ?? 'random') === 'memorable'
-            ? MemorableGenerator::generate($options)
-            : RandomGenerator::generate($options);
+        return match ($options['mode'] ?? 'random') {
+            'memorable' => MemorableGenerator::generate($options),
+            'uuid'      => UuidGenerator::generate($options),
+            default     => RandomGenerator::generate($options),
+        };
     }
 
     /**
@@ -41,8 +43,10 @@ final class Passwords
     /** @param array<string, mixed> $options */
     public static function entropy(array $options): float
     {
-        return ($options['mode'] ?? 'random') === 'memorable'
-            ? MemorableGenerator::entropy($options)
-            : RandomGenerator::entropy($options);
+        return match ($options['mode'] ?? 'random') {
+            'memorable' => MemorableGenerator::entropy($options),
+            'uuid'      => UuidGenerator::entropy($options),
+            default     => RandomGenerator::entropy($options),
+        };
     }
 }

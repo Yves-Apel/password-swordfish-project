@@ -203,6 +203,41 @@ check('memorable options normalised', $n['words'] === Options::MAX_WORDS && $n['
 check('old profiles get memorable defaults', Options::fromJson('{"length":16}')['mode'] === 'random' && Options::fromJson('{"length":16}')['words'] === Options::DEFAULT_WORDS);
 check('space separator kept', Options::normalize(['separator' => ' '])['separator'] === ' ');
 
+echo "UUIDs\n";
+use Psp\Generator\UuidGenerator;
+$re = '/^[0-9a-f]{8}-[0-9a-f]{4}-([147])[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/';
+$ok = true;
+$seen = [];
+foreach (UuidGenerator::VERSIONS as $v) {
+    foreach (\Psp\Generator\Passwords::many(['mode' => 'uuid', 'uuid_version' => $v], 300) as $u) {
+        $ok = $ok && preg_match($re, $u, $m) === 1 && (int) $m[1] === $v && !isset($seen[$u]);
+        if ($v === 1) {
+            $ok = $ok && (hexdec(substr($u, 24, 2)) & 1) === 1; // random node ID, multicast bit
+        }
+        $seen[$u] = true;
+    }
+}
+check('UUIDs 1, 4, 7: well-formed, right version and variant, unique, v1 node random', $ok);
+check('UUID default: version 4, lower case', Options::defaults()['uuid_version'] === 4 && Options::defaults()['uuid_upper'] === false
+    && preg_match('/-4[0-9a-f]{3}-/', UuidGenerator::generate([])) === 1);
+check('UUID capital letters: only A-F upper case, value unchanged', (static function (): bool {
+    $u = UuidGenerator::generate(['uuid_version' => 7, 'uuid_upper' => true]);
+    return preg_match('/^[0-9A-F-]{36}$/', $u) === 1 && UuidGenerator::isValid($u);
+})());
+$t7 = hexdec(substr(str_replace('-', '', UuidGenerator::v7()), 0, 12));
+$u1 = UuidGenerator::v1();
+$t1 = intdiv(hexdec(substr($u1, 15, 3) . substr($u1, 9, 4) . substr($u1, 0, 8)) - 0x01B21DD213814000, 10000);
+$nowMs = (int) (microtime(true) * 1000);
+check('UUID v1 and v7 carry the current time', abs($t7 - $nowMs) < 5000 && abs($t1 - $nowMs) < 5000);
+check('UUID v1 at the Unix epoch starts with 13814000-1dd2-11b2', str_starts_with(UuidGenerator::v1(0x01B21DD213814000), '13814000-1dd2-11b2-'));
+check('UUID v7 time field (fixed time)', str_starts_with(UuidGenerator::v7(1765100000123), '019af828-937b-7'));
+check('UUID entropy counts only random bits (61 / 122 / 74)', array_map(
+    static fn (int $v): float => \Psp\Generator\Passwords::entropy(['mode' => 'uuid', 'uuid_version' => $v]), [1, 4, 7]) === [61.0, 122.0, 74.0]);
+$n = Options::normalize(['mode' => 'uuid', 'uuid_version' => '5', 'uuid_upper' => '1']);
+check('UUID options normalised (unknown version → 4)', $n['mode'] === 'uuid' && $n['uuid_version'] === 4 && $n['uuid_upper'] === true
+    && Options::normalize(['mode' => 'uuid', 'uuid_version' => '7'])['uuid_version'] === 7 && Options::hasClass(['mode' => 'uuid', 'lower' => false]));
+check('old profiles get UUID defaults', Options::fromJson('{"length":16}')['uuid_version'] === 4 && Options::fromJson('{"length":16}')['uuid_upper'] === false);
+
 echo "Bookmarks\n";
 check('safe next: own path', \Psp\Url::safeNext('/bookmarks/approve') === '/bookmarks/approve');
 check('safe next: other host, query, logout refused', \Psp\Url::safeNext('//evil.example.org') === null
@@ -252,6 +287,9 @@ foreach ([
     ['mode' => 'random', 'length' => 12, 'lower' => false, 'upper' => true, 'digits' => false, 'symbols' => false, 'unambiguous' => true, 'count' => 3],
     ['mode' => 'memorable', 'words' => 5, 'capitalize' => true, 'number' => true, 'separator' => '.', 'wordlist' => 'en', 'count' => 2],
     ['mode' => 'memorable', 'words' => 4, 'capitalize' => false, 'number' => false, 'separator' => 'digit'],
+    ['mode' => 'uuid', 'uuid_version' => 7, 'uuid_upper' => true, 'count' => 3],
+    ['mode' => 'uuid', 'uuid_version' => 1],
+    ['mode' => 'uuid'],
 ] as $opts) {
     $opts = Options::normalize($opts);
     foreach (['de', 'en'] as $lang) {
@@ -259,6 +297,17 @@ foreach ([
     }
 }
 check('shortcuts of a profile give the same options back', $same);
+$o = $p('pw uuid')['options'] ?? [];
+check('command: "pw uuid" = UUID version 4, lower case', ($o['mode'] ?? '') === 'uuid' && $o['uuid_version'] === 4 && !$o['uuid_upper']);
+$o = $p('pw uuid7 gb mp3x')['options'] ?? [];
+check('command: "pw uuid7 gb mp3x" (German)', ($o['mode'] ?? '') === 'uuid' && $o['uuid_version'] === 7 && $o['uuid_upper'] && $o['count'] === 3);
+$o = $p('pw UUID1 uc x2', 'en')['options'] ?? [];
+check('command: "pw UUID1 uc x2" (English, any case)', ($o['mode'] ?? '') === 'uuid' && $o['uuid_version'] === 1 && $o['uuid_upper'] && $o['count'] === 2);
+check('command: "pw uuid4" and unknown "pw uuid9"', ($p('pw uuid4')['options']['uuid_version'] ?? 0) === 4 && ($p('pw uuid9')['unknown'] ?? []) === ['uuid9']);
+check('short names "uuid", "uuid7" are reserved', \Psp\Repository\Profiles::shortError('uuid') === 'profiles.error_short_reserved'
+    && \Psp\Repository\Profiles::shortError('uuid7') === 'profiles.error_short_reserved' && \Psp\Repository\Profiles::shortError('uuids') === null);
+check('shortcuts of a UUID profile: "pw uuid7 gb" / "pw uuid4"', $C::shortcuts(Options::normalize(['mode' => 'uuid', 'uuid_version' => 7, 'uuid_upper' => true]), 'de') === 'pw uuid7 gb'
+    && $C::shortcuts(Options::normalize(['mode' => 'uuid']), 'en') === 'pw uuid4');
 
 echo "DKIM\n";
 $dkimKey = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
@@ -546,7 +595,7 @@ if ($dsn !== '' && str_starts_with($dsn, 'mysql:')) {
         \Psp\Mail\SystemMailbox::$factory = static fn () => $box;
         $sent = [];
         \Psp\Mailer::$sink = static function (string $to, string $subject, string $text, string $html, array $headers) use (&$sent): bool {
-            $sent[] = compact('to', 'subject', 'text', 'headers');
+            $sent[] = compact('to', 'subject', 'text', 'html', 'headers');
             return true;
         };
         $n = 0;
@@ -619,6 +668,27 @@ if ($dsn !== '' && str_starts_with($dsn, 'mysql:')) {
         $put('Alice <alice@example.org>', 'pw', "\r\n");
         $run();
         check('mail: limit reached: one notice, then silence', count($sent) === 2 && ($sent[1]['subject'] ?? '') === 'Limit erreicht' && $historyMail() === 4);
+
+        foreach (['limit_single_burst' => '5', 'limit_single_hour' => '10', 'limit_single_day' => '30'] as $k => $v) {
+            \Psp\Settings::set($k, $v);
+        }
+        $db->run('DELETE FROM {usage_log}');
+        $put('Alice <alice@example.org>', 'pw uuid7 gb mp3x', "\r\n");
+        $put('Alice <alice@example.org>', 'Hallo', "pw uuid\r\n");
+        $put('Alice <alice@example.org>', 'pw-info', "\r\n");
+        $run();
+        $uuids = [];
+        preg_match_all('/^[0-9A-Fa-f-]{36}$/m', $sent[0]['text'] ?? '', $uuids);
+        check('mail: "pw uuid7 gb mp3x" answers 3 UUIDs v7 in capital letters', ($sent[0]['subject'] ?? '') === 'Deine 3 UUIDs'
+            && count($uuids[0]) === 3 && array_filter($uuids[0], static fn (string $u): bool
+                => !preg_match('/^[0-9A-F]{8}-[0-9A-F]{4}-7[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$/', $u)) === []
+            && str_contains($sent[0]['text'] ?? '', 'die UUIDs übernommen'), $sent[0]['text'] ?? '');
+        check('mail: UUIDs on one line in a smaller font (HTML)', substr_count($sent[0]['html'] ?? '', 'font-size:14px;line-height:1.4;color:#111111;white-space:nowrap') === 3
+            && !str_contains($sent[0]['html'] ?? '', 'font-size:20px'));
+        check('mail: "pw uuid" = one UUID version 4 in lower case', ($sent[1]['subject'] ?? '') === 'Deine UUID'
+            && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/m', $sent[1]['text'] ?? '') === 1);
+        check('mail: UUIDs stored in the history; info mail explains uuid7', $historyMail() === 6
+            && str_contains($sent[2]['text'] ?? '', 'uuid7') && str_contains($sent[2]['text'] ?? '', 'UUID Version 7'));
         \Psp\Mail\SystemMailbox::$factory = null;
         \Psp\Mailer::$sink = null;
 

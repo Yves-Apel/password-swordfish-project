@@ -5,7 +5,7 @@ which rules every part of the code follows. In the code, the short form
 `Psp` / `PSP` names the namespace, constants and prefixes. It is meant for anyone who
 wants to read, review or extend the code.
 
-> Status: version 1.0.0, the first public release. The changes of every
+> Status: version 1.1.0. The changes of every
 > version are listed in `CHANGELOG.md`.
 
 ## Goals
@@ -321,7 +321,7 @@ target as a manifest shortcut (held icon). `id` and `scope` are fixed to
 | `Session`, `Auth`, `Csrf` | Sessions created only after login, current user, CSRF tokens |
 | `Lang`, `View` | Translations and templates |
 | `Mailer` | System e-mails through SMTP (PHPMailer) |
-| `Generator\*` | Password generation (`RandomGenerator`, `MemorableGenerator`, entry point `Passwords`), word lists (`Wordlist`), options, strength |
+| `Generator\*` | Password generation (`RandomGenerator`, `MemorableGenerator`, `UuidGenerator`, entry point `Passwords`), word lists (`Wordlist`), options, strength |
 | `Repository\*` | Users, tokens, emergency codes, profiles, history, bookmarks, devices, mail senders, enterprise mode, admin log, sign-in events, audit report |
 | `Branding` | Name and logos of the installation |
 | `Mail\ImapClient`, `Mail\SystemMailbox` | IMAP over an encrypted socket (no PHP IMAP extension), the system mailbox from the settings |

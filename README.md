@@ -11,14 +11,14 @@ history, functional bookmarks and passwords by e-mail.
 
 ![The generator with a coloured password, more passwords and a strength gauge](docs/images/screenshots/desktop-generator.png)
 
-> **Status:** version 1.0.0, the first public release. The code works and
+> **Status:** version 1.1.0. The code works and
 > is tested. Use it at your own risk.
 
 ## What it does
 
-- **Generator:** random passwords and memorable passphrases (word lists in
-  German and English), with profiles for length, character sets and
-  separators. Shared profiles for everyone, and a public generator that
+- **Generator:** random passwords, memorable passphrases (word lists in
+  German and English) and UUIDs (version 4, 7 or 1, optionally in capital
+  letters), with profiles for length, character sets and separators. Shared profiles for everyone, and a public generator that
   runs entirely in the browser (optional).
 - **Encrypted history:** every generated password is stored, sealed with
   the user's own key. Neither administrators nor the operator can read it,

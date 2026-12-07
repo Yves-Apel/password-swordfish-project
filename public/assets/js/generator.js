@@ -1,7 +1,8 @@
 /*
  * Password Swordfish Project – password generator (browser side)
  *
- * Mirrors app/src/Generator/RandomGenerator.php and Strength.php.
+ * Mirrors app/src/Generator/RandomGenerator.php, MemorableGenerator.php,
+ * UuidGenerator.php and Strength.php.
  * Randomness comes exclusively from crypto.getRandomValues().
  *
  * Copyright 2026 Yves Apel – AGPL-3.0-or-later, see LICENSE;
@@ -86,6 +87,7 @@
 
   function entropy(o, listSize) {
     if (o.mode === 'memorable') { return memorableEntropy(o, listSize || 0); }
+    if (o.mode === 'uuid') { return UUID_BITS[uuidVersion(o)]; }
     var size = classes(o).join('').length;
     return size < 2 ? 0 : o.length * Math.log2(size);
   }
@@ -125,9 +127,80 @@
     return bits;
   }
 
-  /** True when a password can be generated (memorable: always). */
+  // UUIDs (mirrors app/src/Generator/UuidGenerator.php, RFC 9562)
+
+  var UUID_VERSIONS = [1, 4, 7];
+  var UUID_BITS = { 1: 61, 4: 122, 7: 74 };
+  // 1582-10-15 to 1970-01-01 in 100-nanosecond steps
+  var GREGORIAN_OFFSET = BigInt('0x01B21DD213814000');
+
+  function uuidVersion(o) {
+    var v = parseInt(o.uuid_version, 10);
+    return UUID_VERSIONS.indexOf(v) === -1 ? 4 : v;
+  }
+
+  function randomBytes(n) {
+    var b = new Uint8Array(n);
+    global.crypto.getRandomValues(b);
+    return b;
+  }
+
+  function hex(bytes) {
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) { out += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16); }
+    return out;
+  }
+
+  function formatUuid(h) {
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+  }
+
+  function uuid4() {
+    var b = randomBytes(16);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    return formatUuid(hex(b));
+  }
+
+  /** ms: Unix time in milliseconds (default: now). */
+  function uuid7(ms) {
+    var t = BigInt(ms === undefined ? Date.now() : ms);
+    var b = randomBytes(16);
+    for (var i = 0; i < 6; i++) { b[i] = Number((t >> BigInt(8 * (5 - i))) & BigInt(255)); }
+    b[6] = (b[6] & 0x0f) | 0x70;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    return formatUuid(hex(b));
+  }
+
+  /**
+   * ticks: 100-nanosecond steps since 1582-10-15 (default: now; the browser
+   * clock has millisecond precision, the steps within it are random).
+   * Clock sequence and node ID are random; the node ID has the multicast
+   * bit set (RFC 9562, section 6.10), it is never a hardware address.
+   */
+  function uuid1(ticks) {
+    var t = ticks === undefined
+      ? BigInt(Date.now()) * BigInt(10000) + BigInt(randomIndex(10000)) + GREGORIAN_OFFSET
+      : BigInt(ticks);
+    var pad = function (v, n) { var s = v.toString(16); while (s.length < n) { s = '0' + s; } return s; };
+    var low = pad(t & BigInt(0xffffffff), 8);
+    var mid = pad((t >> BigInt(32)) & BigInt(0xffff), 4);
+    var hi = pad(((t >> BigInt(48)) & BigInt(0x0fff)) | BigInt(0x1000), 4);
+    var r = randomBytes(8);
+    r[0] = (r[0] & 0x3f) | 0x80;
+    r[2] = r[2] | 0x01;
+    return low + '-' + mid + '-' + hi + '-' + hex(r.subarray(0, 2)) + '-' + hex(r.subarray(2));
+  }
+
+  function uuid(o) {
+    var v = uuidVersion(o);
+    var u = v === 1 ? uuid1() : (v === 7 ? uuid7() : uuid4());
+    return o.uuid_upper ? u.toUpperCase() : u;
+  }
+
+  /** True when a password can be generated (memorable and UUID: always). */
   function hasClass(o) {
-    return o.mode === 'memorable' || classes(o).length > 0;
+    return o.mode === 'memorable' || o.mode === 'uuid' || classes(o).length > 0;
   }
 
   function rating(bits) {
@@ -148,6 +221,12 @@
     hasClass: hasClass,
     memorable: memorable,
     separators: SEPARATORS,
+    uuid: uuid,
+    uuid1: uuid1,
+    uuid4: uuid4,
+    uuid7: uuid7,
+    uuidVersions: UUID_VERSIONS,
+    uuidBits: UUID_BITS,
     rating: rating,
     seconds: seconds,
     charsets: { lower: LOWER, upper: UPPER, digits: DIGITS, symbols: SYMBOLS, ambiguous: AMBIGUOUS }

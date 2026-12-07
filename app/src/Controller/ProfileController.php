@@ -14,6 +14,7 @@ namespace Psp\Controller;
 use Psp\Auth;
 use Psp\Generator\Options;
 use Psp\Generator\Passwords;
+use Psp\Generator\UuidGenerator;
 use Psp\Repository\Bookmarks;
 use Psp\Repository\Profiles;
 use Psp\Request;
@@ -176,6 +177,8 @@ final class ProfileController extends Controller
             'capitalize'  => Request::postBool('capitalize'),
             'number'      => Request::postBool('number'),
             'wordlist'    => Request::post('wordlist'),
+            'uuid_version' => Request::post('uuid_version'),
+            'uuid_upper'  => Request::postBool('uuid_upper'),
         ]);
     }
 
@@ -221,7 +224,12 @@ final class ProfileController extends Controller
      */
     public static function summary(array $o): string
     {
-        if ($o['mode'] === 'memorable') {
+        if ($o['mode'] === 'uuid') {
+            $parts = [View::t('profiles.summary_uuid', ['v' => UuidGenerator::version($o)])];
+            if (!empty($o['uuid_upper'])) {
+                $parts[] = 'A–F';
+            }
+        } elseif ($o['mode'] === 'memorable') {
             $parts = [View::t('profiles.summary_words', ['n' => $o['words']])];
             $parts[] = $o['separator'] === 'digit' ? '1' : ($o['separator'] === ' ' ? '␣' : $o['separator']);
             if (!empty($o['capitalize'])) {

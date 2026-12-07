@@ -2,8 +2,9 @@
  * Password Swordfish Project
  *
  * Checks that the browser generator (public/assets/js/generator.js) and the
- * PHP generator (app/src/Generator/RandomGenerator.php) use the same
- * character sets and produce the same strength values.
+ * PHP generators (app/src/Generator/RandomGenerator.php, MemorableGenerator.php,
+ * UuidGenerator.php) use the same character sets, UUID layouts and strength
+ * values.
  *
  *   node tests/parity.js
  *
@@ -27,6 +28,7 @@ const php = JSON.parse(execFileSync('php', ['-r', `
   use Psp\\Generator\\RandomGenerator as R;
   use Psp\\Generator\\Wordlist as W;
   use Psp\\Generator\\MemorableGenerator as M;
+  use Psp\\Generator\\UuidGenerator as U;
   $all = ['length' => 16, 'upper' => true, 'digits' => true, 'symbols' => true];
   echo json_encode([
     'charsets' => ['lower' => R::LOWER, 'upper' => R::UPPER, 'digits' => R::DIGITS, 'symbols' => R::SYMBOLS, 'ambiguous' => R::AMBIGUOUS],
@@ -38,6 +40,12 @@ const php = JSON.parse(execFileSync('php', ['-r', `
     'memEntropy' => M::entropy(['words' => 6, 'separator' => 'digit', 'number' => true, 'wordlist' => 'en']),
     'separators' => M::SEPARATORS,
     'entropyNone' => R::entropy(['length' => 16, 'lower' => false, 'upper' => false, 'digits' => false, 'symbols' => false]),
+    'uuidVersions' => U::VERSIONS,
+    'uuidBits' => U::BITS,
+    'uuidDefault' => U::version([]),
+    'uuid1Epoch' => U::v1(122192928000000000),
+    'uuid1Fixed' => U::v1(139237891234567890),
+    'uuid7Fixed' => U::v7(1765100000123),
   ]);
 `]).toString());
 
@@ -74,6 +82,43 @@ for (let i = 0; i < 300; i++) {
   if (!/^[a-z-]+\d?(\d[a-z-]+\d?){3}$/.test(pw) || (pw.match(/\d/g) || []).length !== 4) { okm = false; }
 }
 check('memorable: digit separators and added number', okm);
+
+// UUIDs
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-([147])[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+check('UUID versions and random bits identical', JSON.stringify(G.uuidVersions) === JSON.stringify(php.uuidVersions)
+  && JSON.stringify(G.uuidBits) === JSON.stringify(php.uuidBits));
+check('UUID default version 4 on both sides', php.uuidDefault === 4 && G.entropy({ mode: 'uuid' }) === 122);
+check('UUID entropy identical (1, 4, 7)', [1, 4, 7].every(v => G.entropy({ mode: 'uuid', uuid_version: v }) === php.uuidBits[v]));
+check('UUID v1: same time fields as PHP (Unix epoch = 13814000-1dd2-11b2)',
+  G.uuid1('122192928000000000').slice(0, 18) === php.uuid1Epoch.slice(0, 18) && php.uuid1Epoch.startsWith('13814000-1dd2-11b2-'));
+check('UUID v1: same time fields as PHP (fixed time)', G.uuid1('139237891234567890').slice(0, 18) === php.uuid1Fixed.slice(0, 18));
+check('UUID v7: same time fields as PHP (fixed time)', G.uuid7(1765100000123).slice(0, 15) === php.uuid7Fixed.slice(0, 15));
+let okU = true;
+const seen = new Set();
+for (const v of [1, 4, 7]) {
+  for (let i = 0; i < 400; i++) {
+    const u = G.uuid({ uuid_version: v });
+    const m = UUID_RE.exec(u);
+    if (!m || Number(m[1]) !== v || seen.has(u)) { okU = false; }
+    if (v === 1 && (parseInt(u.slice(24, 26), 16) & 1) !== 1) { okU = false; }
+    seen.add(u);
+  }
+}
+check('UUIDs well-formed, right version and variant, unique, v1 node with multicast bit', okU);
+const nowMs = Date.now();
+const t7 = parseInt(G.uuid7().replace(/-/g, '').slice(0, 12), 16);
+const u1 = G.uuid1();
+const t1 = (BigInt('0x' + u1.slice(15, 18) + u1.slice(9, 13) + u1.slice(0, 8)) - BigInt('0x01B21DD213814000')) / 10000n;
+check('UUID v1 and v7 carry the current time', Math.abs(t7 - nowMs) < 5000 && Math.abs(Number(t1) - nowMs) < 5000);
+check('UUID capital letters: A-F, same layout', /^[0-9A-F-]{36}$/.test(G.uuid({ uuid_version: 4, uuid_upper: true }))
+  && UUID_RE.test(G.uuid({ uuid_version: 4, uuid_upper: true }).toLowerCase()));
+let ones = 0; let bitsSeen = 0;
+for (let i = 0; i < 2000; i++) {
+  const h = G.uuid4().replace(/-/g, '');
+  for (const pos of [0, 9, 20, 31]) { ones += (parseInt(h[pos], 16).toString(2).match(/1/g) || []).length; bitsSeen += 4; }
+}
+check('UUID v4 random bits evenly set (' + (ones / bitsSeen * 100).toFixed(1) + ' % ones)', Math.abs(ones / bitsSeen - 0.5) < 0.02);
+check('UUID: hasClass always true', G.hasClass({ mode: 'uuid', lower: false }));
 
 let ok = true;
 for (let i = 0; i < 300; i++) {

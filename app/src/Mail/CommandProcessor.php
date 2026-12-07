@@ -171,14 +171,16 @@ final class CommandProcessor
         $passwords = Passwords::many($options, $count);
         History::add($user, 'mail', $passwords, mb_substr($label, 0, 100));
         Limits::record($userId, $kind);
+        $uuid = ($options['mode'] ?? 'random') === 'uuid';
+        $kind = ($uuid ? 'uuid_' : '') . ($count === 1 ? 'one' : 'many');
         return Mailer::send(
             $address,
-            Lang::t($count === 1 ? 'mail.cmd.subject_one' : 'mail.cmd.subject_many', ['count' => $count]),
+            Lang::t('mail.cmd.subject_' . $kind, ['count' => $count]),
             [
                 Lang::t('mail.cmd.intro', ['command' => $line]),
-                Lang::t($count === 1 ? 'mail.cmd.delete_hint' : 'mail.cmd.delete_hint_many'),
+                Lang::t('mail.cmd.delete_hint_' . $kind),
             ],
-            ['passwords' => $passwords, 'headers' => $headers],
+            ['passwords' => $passwords, 'headers' => $headers, 'compact' => $uuid],
         );
     }
 
@@ -283,6 +285,12 @@ final class CommandProcessor
                 [$t('sep_space'), $i('sep_space')],
                 [$t('sep_digit'), $i('sep_digit')],
             ]],
+            [$i('section_uuid'), [
+                ['uuid / uuid4', $i('uuid4')],
+                ['uuid7', $i('uuid7')],
+                ['uuid1', $i('uuid1')],
+                [$t('upper'), $i('upper_uuid')],
+            ]],
             [$i('section_more'), [
                 [$t('count', 3), $i('count', ['max' => Options::MAX_PROFILE_COUNT])],
                 ['-' . $t('symbols'), $i('off', ['example' => $t('off') . ' ' . $t('symbols')])],
@@ -294,6 +302,7 @@ final class CommandProcessor
             'pw ' . $t('length', 20) . ' ' . $t('upper') . ' ' . $t('digits') . ' ' . $t('symbols'),
             'pw ' . $t('words', 5) . ' ' . $t('upper') . ' ' . $t('digits'),
             'pw ' . $t('count', 3) . ' ' . $t('length', 24) . ' ' . $t('upper') . ' ' . $t('digits'),
+            'pw uuid7 ' . $t('upper') . ' ' . $t('count', 3),
         ] as $command) {
             $parsed = Commands::parse($command, $lang, []);
             if (isset($parsed['options'])) {

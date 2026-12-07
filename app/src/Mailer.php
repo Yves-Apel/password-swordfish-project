@@ -46,8 +46,10 @@ final class Mailer
      * @param list<string> $paragraphs plain text paragraphs
      * @param array{code?: string, codes?: list<string>, button?: array{0: string, 1: string},
      *              passwords?: list<string>, sections?: list<array{0: string, 1: list<array{0: string, 1: string}>, 2?: bool}>,
-     *              headers?: array<string, string>} $extra
+     *              headers?: array<string, string>, compact?: bool} $extra
      *        passwords: shown large, one per line, in a monospace font (after the first paragraph);
+     *        compact: passwords in a smaller font, each on one line without wrapping
+     *                 (UUIDs: 36 characters fit on a phone screen);
      *        sections: titled lists of [code, explanation] at the end (e.g. the shortcuts);
      *                  a third value true puts the explanation below long codes;
      *        headers: additional mail headers (e.g. Auto-Submitted, In-Reply-To)
@@ -156,10 +158,13 @@ final class Mailer
         foreach ($paragraphs as $i => $paragraph) {
             $body .= $p($paragraph);
             if ($i === 0 && isset($extra['passwords'])) {
+                $wrap = empty($extra['compact'])
+                    ? 'font-size:20px;line-height:1.4;color:#111111;word-break:break-all;overflow-wrap:anywhere;'
+                    : 'font-size:14px;line-height:1.4;color:#111111;white-space:nowrap;overflow-x:auto;';
                 foreach ($extra['passwords'] as $password) {
                     $body .= '<p style="margin:0 0 12px;padding:12px 16px;background:#F5F7FA;border-radius:6px;'
-                        . 'font-family:\'Roboto Mono\',Consolas,\'Courier New\',monospace;font-size:20px;line-height:1.4;'
-                        . 'color:#111111;word-break:break-all;overflow-wrap:anywhere;hyphens:none;-webkit-hyphens:none;'
+                        . 'font-family:\'Roboto Mono\',Consolas,\'Courier New\',monospace;' . $wrap
+                        . 'hyphens:none;-webkit-hyphens:none;'
                         . '-webkit-user-select:all;user-select:all">' . $e($password) . '</p>';
                 }
                 $body .= '<div style="height:12px"></div>';

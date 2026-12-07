@@ -5,6 +5,65 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] – 2026-12-07
+
+A new password type: UUIDs. It also contains the security update of the
+bundled mail library that was prepared as 1.0.1 (never released on its
+own). The database does not change; an update from 1.0.0 only replaces
+the files.
+
+### Added
+
+- **UUIDs** as a third type next to "Random" and "Memorable", in the
+  generator, the public generator, profiles, bookmarks with their own
+  settings and mail commands. Versions 4 (default: 122 random bits), 7
+  (time of creation in milliseconds plus 74 random bits, sorts by time)
+  and 1 (older standard: time plus 61 random bits), following RFC 9562.
+  Version 1 never contains a hardware address: its node ID is random,
+  with the multicast bit set as the standard asks for random node IDs.
+  The strength display counts only the random bits; versions 1 and 7
+  show the time of creation to anyone who sees the UUID, and the hint
+  below the version says so. Option "Capital letters" writes A–F instead
+  of a–f (same value). UUIDs are shown without colours and wrap like
+  other passwords; no line-break characters are added, so copying gives
+  exactly the 36 characters. Generated in the browser with
+  `crypto.getRandomValues()` and on the server with `random_bytes()`
+  (`Generator\UuidGenerator`, mirrored in `generator.js`).
+- Mail commands `pw uuid` (version 4), `pw uuid1`, `pw uuid4`, `pw uuid7`,
+  the same in every language, combined with the shortcut for capital
+  letters (`gb` / `uc`) and the count (`mp3x` / `x3`), e.g.
+  `pw uuid7 uc x3`. The answer says "Your 3 UUIDs" and shows each UUID on
+  one line in a smaller font. The profile list shows the command of a
+  UUID profile (e.g. `pw uuid7 uc`); the info mail has a UUID section.
+  These words can no longer be used as short names of profiles; an
+  existing profile with such a short name keeps working, because profile
+  names win over shortcuts.
+
+### Changed
+
+- "Passwords per request" in profile and bookmark forms is now
+  "Passwords or UUIDs per request"; "More passwords" reads "More UUIDs"
+  in UUID mode, and the download is named `uuids-….txt`.
+- Info mail: the section for count and switching off is called "For all
+  types".
+- README and `docs/ARCHITECTURE.md`: status line 1.1.0.
+- Tests: run.php 131 / 294 with database, parity 26.
+
+### Security
+
+- PHPMailer 7.3.0 → 7.4.1. Version 7.4.0 fixes eight security issues in
+  PHPMailer (published as GitHub security advisories); 7.4.1 only
+  corrects its version number. Most of them concern features this
+  software does not use (attachments, the `Priority` property, DKIM
+  signing by PHPMailer, the HTML-to-text conversion, transports other
+  than SMTP). One applies when Settings → E-mail uses **STARTTLS**: data
+  that a machine between the web server and the mail server slips in
+  before encryption starts was treated as if it came through the
+  encrypted connection (GHSA-48ww-9fvv-776g); the connection is now
+  aborted instead. SSL/TLS connections (usually port 465) were not
+  affected. Updated in `vendor/phpmailer/`, `composer.json`,
+  `composer.lock`, `docs/THIRD_PARTY.md` and the About page.
+
 ## [1.0.0] – 2026-12-03
 
 The first public release. It contains everything from 0.11.5, the files

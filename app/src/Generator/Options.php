@@ -52,6 +52,9 @@ final class Options
             'capitalize'  => true,
             'number'      => true,
             'wordlist'    => '',   // '' = language of the user
+            // UUIDs
+            'uuid_version' => UuidGenerator::DEFAULT_VERSION,
+            'uuid_upper'   => false, // A–F instead of a–f
         ];
     }
 
@@ -71,9 +74,11 @@ final class Options
         $words = filter_var($input['words'] ?? $d['words'], FILTER_VALIDATE_INT);
         $separator = (string) ($input['separator'] ?? $d['separator']);
         $wordlist = (string) ($input['wordlist'] ?? $d['wordlist']);
+        $mode = (string) ($input['mode'] ?? '');
+        $uuidVersion = filter_var($input['uuid_version'] ?? $d['uuid_version'], FILTER_VALIDATE_INT);
 
         return [
-            'mode'        => ($input['mode'] ?? '') === 'memorable' ? 'memorable' : 'random',
+            'mode'        => in_array($mode, self::MODES, true) ? $mode : 'random',
             'length'      => max(self::MIN_LENGTH, min(self::MAX_LENGTH, $length === false ? $d['length'] : $length)),
             'lower'       => $bool('lower'),
             'upper'       => $bool('upper'),
@@ -86,21 +91,26 @@ final class Options
             'capitalize'  => $bool('capitalize'),
             'number'      => $bool('number'),
             'wordlist'    => in_array($wordlist, Wordlist::languages(), true) ? $wordlist : '',
+            'uuid_version' => in_array($uuidVersion, UuidGenerator::VERSIONS, true) ? $uuidVersion : $d['uuid_version'],
+            'uuid_upper'   => $bool('uuid_upper'),
         ];
     }
+
+    /** Password types: character passwords, word passwords, UUIDs. */
+    public const MODES = ['random', 'memorable', 'uuid'];
 
     /** Character classes that can be switched on and off. */
     public const CLASSES = ['lower', 'upper', 'digits', 'symbols'];
 
     /**
-     * True when a password can be generated: memorable passwords always,
-     * random ones only with at least one character class switched on.
+     * True when a password can be generated: memorable passwords and UUIDs
+     * always, random ones only with at least one character class switched on.
      *
      * @param array<string, mixed> $options
      */
     public static function hasClass(array $options): bool
     {
-        if (($options['mode'] ?? 'random') === 'memorable') {
+        if (in_array($options['mode'] ?? 'random', ['memorable', 'uuid'], true)) {
             return true;
         }
         foreach (self::CLASSES as $class) {

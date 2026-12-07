@@ -225,6 +225,8 @@ final class BookmarkController extends Controller
                 'capitalize'  => Request::postBool('capitalize'),
                 'number'      => Request::postBool('number'),
                 'wordlist'    => Request::post('wordlist'),
+                'uuid_version' => Request::post('uuid_version'),
+                'uuid_upper'  => Request::postBool('uuid_upper'),
             ]);
             if (!Options::hasClass($options)) {
                 $error ??= 'profiles.error_no_class';

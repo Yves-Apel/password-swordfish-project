@@ -68,13 +68,14 @@ $public = $public ?? false;
     <section class="card gen-settings">
         <h2 class="card-heading"><?= View::t('gen.settings') ?></h2>
 
-        <div class="segmented" role="group" aria-label="<?= View::t('gen.type') ?>">
-            <?php $memorable = ($options['mode'] ?? 'random') === 'memorable'; ?>
-            <button type="button" data-mode="random" aria-pressed="<?= $memorable ? 'false' : 'true' ?>"<?= $memorable ? '' : ' class="is-active"' ?>><?= View::t('gen.type_random') ?></button>
-            <button type="button" data-mode="memorable" aria-pressed="<?= $memorable ? 'true' : 'false' ?>"<?= $memorable ? ' class="is-active"' : '' ?>><?= View::t('gen.type_memorable') ?></button>
+        <div class="segmented segmented-3" role="group" aria-label="<?= View::t('gen.type') ?>">
+            <?php $mode = (string) ($options['mode'] ?? 'random'); ?>
+            <?php foreach (['random' => 'gen.type_random', 'memorable' => 'gen.type_memorable', 'uuid' => 'gen.type_uuid'] as $m => $label): ?>
+                <button type="button" data-mode="<?= $m ?>" aria-pressed="<?= $mode === $m ? 'true' : 'false' ?>"<?= $mode === $m ? ' class="is-active"' : '' ?>><?= View::t($label) ?></button>
+            <?php endforeach; ?>
         </div>
 
-        <div class="mode-random" id="mode-random"<?= $memorable ? ' hidden' : '' ?>>
+        <div class="mode-random" id="mode-random"<?= $mode === 'random' ? '' : ' hidden' ?>>
 
         <div class="length-head">
             <label for="gen-length"><?= View::t('gen.length') ?></label>
@@ -106,7 +107,7 @@ $public = $public ?? false;
         </label>
         </div>
 
-        <div class="mode-memorable" id="mode-memorable"<?= $memorable ? '' : ' hidden' ?>>
+        <div class="mode-memorable" id="mode-memorable"<?= $mode === 'memorable' ? '' : ' hidden' ?>>
             <div class="length-head">
                 <label for="gen-words"><?= View::t('gen.words') ?></label>
                 <?= View::render('partials/stepper', [
@@ -141,6 +142,24 @@ $public = $public ?? false;
                 <input type="checkbox" id="gen-number"<?= !empty($options['number']) ? ' checked' : '' ?>>
             </label>
         </div>
+
+        <div class="mode-uuid" id="mode-uuid"<?= $mode === 'uuid' ? '' : ' hidden' ?>>
+            <?php $uuidVersion = (int) ($options['uuid_version'] ?? 4); ?>
+            <p class="label" id="gen-uuid-version-label"><?= View::t('gen.uuid_version') ?></p>
+            <div class="segmented segmented-3" role="group" aria-labelledby="gen-uuid-version-label">
+                <?php foreach ([1, 4, 7] as $v): ?>
+                    <button type="button" data-uuid-version="<?= $v ?>" aria-label="<?= View::t('gen.uuid_version_n', ['n' => $v]) ?>"
+                            aria-pressed="<?= $uuidVersion === $v ? 'true' : 'false' ?>"<?= $uuidVersion === $v ? ' class="is-active"' : '' ?>>v<?= $v ?></button>
+                <?php endforeach; ?>
+            </div>
+            <?php foreach ([1, 4, 7] as $v): ?>
+                <p class="hint uuid-hint" data-uuid-hint="<?= $v ?>"<?= $uuidVersion === $v ? '' : ' hidden' ?>><?= View::t('gen.uuid_hint_' . $v) ?></p>
+            <?php endforeach; ?>
+            <label class="switch">
+                <span><?= View::t('gen.uuid_upper') ?><span class="hint"><?= View::t('gen.uuid_upper_hint') ?></span></span>
+                <input type="checkbox" id="gen-uuid-upper"<?= !empty($options['uuid_upper']) ? ' checked' : '' ?>>
+            </label>
+        </div>
     </section>
 
     </div>
@@ -164,7 +183,7 @@ $public = $public ?? false;
     <!-- More passwords -->
     <section class="card gen-more">
         <div class="more-head">
-            <h2 class="card-heading"><?= View::t('gen.more') ?></h2>
+            <h2 class="card-heading" id="gen-more-title" data-text-uuid="<?= View::t('gen.more_uuids') ?>"><?= View::t($mode === 'uuid' ? 'gen.more_uuids' : 'gen.more') ?></h2>
             <div class="more-count">
                 <label for="gen-count"><?= View::t('gen.count_short') ?></label>
                 <?= View::render('partials/stepper', [
@@ -217,10 +236,10 @@ $public = $public ?? false;
                 <input type="hidden" name="return" value="generator">
                 <input type="hidden" name="length" value="<?= (int) $options['length'] ?>">
                 <input type="hidden" name="count" value="<?= (int) $options['count'] ?>">
-                <?php foreach (['lower', 'upper', 'digits', 'symbols', 'unambiguous', 'capitalize', 'number'] as $name): ?>
+                <?php foreach (['lower', 'upper', 'digits', 'symbols', 'unambiguous', 'capitalize', 'number', 'uuid_upper'] as $name): ?>
                     <input type="hidden" name="<?= $name ?>" value="<?= !empty($options[$name]) ? '1' : '0' ?>">
                 <?php endforeach; ?>
-                <?php foreach (['mode', 'words', 'separator', 'wordlist'] as $name): ?>
+                <?php foreach (['mode', 'words', 'separator', 'wordlist', 'uuid_version'] as $name): ?>
                     <input type="hidden" name="<?= $name ?>" value="<?= View::e((string) $options[$name]) ?>">
                 <?php endforeach; ?>
                 <label class="visually-hidden" for="new-profile-name"><?= View::t('profiles.name') ?></label>

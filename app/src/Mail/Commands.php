@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace Psp\Mail;
 
 use Psp\Generator\Options;
+use Psp\Generator\UuidGenerator;
 use Psp\Generator\Wordlist;
 use Psp\Lang;
 
@@ -31,6 +32,10 @@ use Psp\Lang;
  * - "pw" with shortcuts: only what is written applies. Switches that are
  *   not mentioned are off, except lower case, which is on unless switched
  *   off explicitly ("-kb", "ohne kb", "no lc").
+ * - "pw uuid" (version 4), "pw uuid1", "pw uuid4", "pw uuid7": UUIDs; the
+ *   shortcut for capital letters ("gb" / "uc") writes A–F instead of a–f,
+ *   the count shortcut sets the number. Other shortcuts are ignored then.
+ *   These shortcuts are the same in every language.
  * - "pw-info" / "pw-help": a mail that lists all shortcuts.
  *
  * Shortcuts come from lang/<code>/commands.php. The shortcuts of the
@@ -129,7 +134,12 @@ final class Commands
         $t = static fn (string $key, ?int $n = null): string
             => str_replace(':n', (string) $n, Lang::t('cmd.' . $key, [], $lang));
         $parts = ['pw'];
-        if (($o['mode'] ?? 'random') === 'memorable') {
+        if (($o['mode'] ?? 'random') === 'uuid') {
+            $parts[] = 'uuid' . UuidGenerator::version($o);
+            if (!empty($o['uuid_upper'])) {
+                $parts[] = $t('upper');
+            }
+        } elseif (($o['mode'] ?? 'random') === 'memorable') {
             $parts[] = $t('words', (int) $o['words']);
             if (!empty($o['capitalize'])) {
                 $parts[] = $t('upper');
@@ -177,7 +187,7 @@ final class Commands
             $offWords[] = mb_strtolower(Lang::t('cmd.off', [], $code));
         }
 
-        $found = ['switches' => [], 'length' => null, 'words' => null, 'count' => null, 'separator' => null, 'wordlist' => null];
+        $found = ['switches' => [], 'length' => null, 'words' => null, 'count' => null, 'separator' => null, 'wordlist' => null, 'uuid' => null];
         $unknown = [];
         $tokens = preg_split('/\s+/u', trim((string) preg_replace('/[,;]+/', ' ', $rest))) ?: [];
         $i = 0;
@@ -239,6 +249,9 @@ final class Commands
                 case 'wordlist':
                     $found['wordlist'] = $value;
                     break;
+                case 'uuid':
+                    $found['uuid'] = (int) $value;
+                    break;
             }
             $off = false;
             $i += $width;
@@ -249,7 +262,14 @@ final class Commands
         }
 
         $s = $found['switches'];
-        if ($found['words'] !== null) {
+        if ($found['uuid'] !== null) {
+            $options = [
+                'mode'         => 'uuid',
+                'uuid_version' => $found['uuid'],
+                'uuid_upper'   => $s['upper'] ?? false,
+                'count'        => $found['count'] ?? 1,
+            ];
+        } elseif ($found['words'] !== null) {
             $options = [
                 'mode'       => 'memorable',
                 'words'      => $found['words'],
@@ -322,6 +342,11 @@ final class Commands
             foreach (['-', '.', '_'] as $char) {
                 $add($t('sep') . $char, 'separator', $char);
             }
+        }
+        // UUIDs: the same shortcuts in every language.
+        $add('uuid', 'uuid', (string) UuidGenerator::DEFAULT_VERSION);
+        foreach (UuidGenerator::VERSIONS as $v) {
+            $add('uuid' . $v, 'uuid', (string) $v);
         }
         // Longer templates first, so "tzleer" is not read as something shorter.
         usort($out, static fn (array $a, array $b): int => strlen($b[0]) <=> strlen($a[0]));

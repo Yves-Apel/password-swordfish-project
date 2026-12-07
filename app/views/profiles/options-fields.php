@@ -3,7 +3,7 @@
  * Password Swordfish Project
  *
  * Generator option fields for profile forms. The fields of the other
- * password type are hidden by app.js; without JavaScript both groups are
+ * password types are hidden by app.js; without JavaScript all groups are
  * shown and only those of the chosen type are used.
  *
  * @var array<string, mixed> $options
@@ -37,6 +37,7 @@ $names = Lang::names();
         <select id="p-mode" name="mode" data-mode-select>
             <option value="random"<?= $options['mode'] === 'random' ? ' selected' : '' ?>><?= View::t('gen.type_random') ?></option>
             <option value="memorable"<?= $options['mode'] === 'memorable' ? ' selected' : '' ?>><?= View::t('gen.type_memorable') ?></option>
+            <option value="uuid"<?= $options['mode'] === 'uuid' ? ' selected' : '' ?>><?= View::t('gen.type_uuid') ?></option>
         </select>
     </div>
     <div class="field">
@@ -102,5 +103,25 @@ $names = Lang::names();
     <label class="switch">
         <span><?= View::t('gen.number') ?><span class="hint"><?= View::t('gen.number_hint') ?></span></span>
         <input type="checkbox" name="number" value="1"<?= !empty($options['number']) ? ' checked' : '' ?>>
+    </label>
+</fieldset>
+
+<fieldset class="mode-group" data-mode-group="uuid">
+    <legend><?= View::t('gen.type_uuid') ?></legend>
+    <?php $uuidVersion = (int) ($options['uuid_version'] ?? 4); ?>
+    <div class="field">
+        <label for="p-uuid-version"><?= View::t('gen.uuid_version') ?></label>
+        <select id="p-uuid-version" name="uuid_version" data-uuid-select>
+            <?php foreach ([4, 7, 1] as $v): ?>
+                <option value="<?= $v ?>"<?= $uuidVersion === $v ? ' selected' : '' ?>><?= View::t('profiles.uuid_v' . $v) ?></option>
+            <?php endforeach; ?>
+        </select>
+        <?php foreach ([1, 4, 7] as $v): ?>
+            <p class="hint" data-uuid-hint="<?= $v ?>"<?= $uuidVersion === $v ? '' : ' hidden' ?>><?= View::t('gen.uuid_hint_' . $v) ?></p>
+        <?php endforeach; ?>
+    </div>
+    <label class="switch">
+        <span><?= View::t('gen.uuid_upper') ?><span class="hint"><?= View::t('gen.uuid_upper_hint') ?></span></span>
+        <input type="checkbox" name="uuid_upper" value="1"<?= !empty($options['uuid_upper']) ? ' checked' : '' ?>>
     </label>
 </fieldset>

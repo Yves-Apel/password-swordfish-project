@@ -4,9 +4,9 @@
  * Generates passwords in the browser and stores them in the history when
  * they are copied or downloaded.
  *
- * The page shows one main password (with coloured character classes) and
- * a scrollable list of further passwords ("More passwords", 1 to 500,
- * without colours). Copying the main password or one list entry stores
+ * The page shows one main password (with coloured character classes;
+ * UUIDs without colours) and a scrollable list of further passwords
+ * ("More passwords", 1 to 500, without colours). Copying the main password or one list entry stores
  * that single password; "Copy all" and the text download store the whole
  * list as one group.
  *
@@ -47,6 +47,11 @@
     modeButtons: Array.prototype.slice.call(root.querySelectorAll('.segmented [data-mode]')),
     modeRandom: document.getElementById('mode-random'),
     modeMemorable: document.getElementById('mode-memorable'),
+    modeUuid: document.getElementById('mode-uuid'),
+    uuidButtons: Array.prototype.slice.call(root.querySelectorAll('[data-uuid-version]')),
+    uuidHints: Array.prototype.slice.call(root.querySelectorAll('[data-uuid-hint]')),
+    uuidUpper: document.getElementById('gen-uuid-upper'),
+    moreTitle: document.getElementById('gen-more-title'),
     words: document.getElementById('gen-words'),
     separator: document.getElementById('gen-separator'),
     wordlist: document.getElementById('gen-wordlist'),
@@ -67,6 +72,8 @@
   var wordsUrl = root.getAttribute('data-words-url');
   var userWordlist = root.getAttribute('data-wordlist');
   var mode = 'random';
+  var uuidVersion = 4;
+  var moreText = els.moreTitle.textContent;
 
   /** Word lists by language, loaded on first use. */
   var lists = {};
@@ -120,7 +127,9 @@
       upper: els.upper.checked,
       digits: els.digits.checked,
       symbols: els.symbols.checked,
-      unambiguous: els.unambiguous.checked
+      unambiguous: els.unambiguous.checked,
+      uuid_version: uuidVersion,
+      uuid_upper: els.uuidUpper.checked
     };
   }
 
@@ -149,8 +158,10 @@
     var o = options();
     var keys = o.mode === 'memorable'
       ? ['mode', 'words', 'separator', 'capitalize', 'number', 'wordlist']
-      : ['mode', 'length', 'lower', 'upper', 'digits', 'symbols', 'unambiguous'];
+      : (o.mode === 'uuid' ? ['mode', 'uuid_version', 'uuid_upper']
+        : ['mode', 'length', 'lower', 'upper', 'digits', 'symbols', 'unambiguous']);
     var changed = keys.some(function (k) {
+      if (k === 'uuid_version') { return o[k] !== (parseInt(p.options[k], 10) || 4); }
       if (k === 'mode' || k === 'length' || k === 'words' || k === 'separator' || k === 'wordlist') {
         return String(o[k]) !== String(p.options[k] === undefined ? '' : p.options[k]);
       }
@@ -163,7 +174,7 @@
   }
 
   function setMode(m) {
-    mode = m === 'memorable' ? 'memorable' : 'random';
+    mode = m === 'memorable' || m === 'uuid' ? m : 'random';
     els.modeButtons.forEach(function (b) {
       var on = b.getAttribute('data-mode') === mode;
       b.classList.toggle('is-active', on);
@@ -171,6 +182,21 @@
     });
     els.modeRandom.hidden = mode !== 'random';
     els.modeMemorable.hidden = mode !== 'memorable';
+    els.modeUuid.hidden = mode !== 'uuid';
+    els.moreTitle.textContent = mode === 'uuid' ? els.moreTitle.getAttribute('data-text-uuid') : moreText;
+  }
+
+  function setUuidVersion(v) {
+    v = parseInt(v, 10);
+    uuidVersion = v === 1 || v === 7 ? v : 4;
+    els.uuidButtons.forEach(function (b) {
+      var on = parseInt(b.getAttribute('data-uuid-version'), 10) === uuidVersion;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    els.uuidHints.forEach(function (h) {
+      h.hidden = parseInt(h.getAttribute('data-uuid-hint'), 10) !== uuidVersion;
+    });
   }
 
   function apply(o) {
@@ -187,6 +213,8 @@
     els.digits.checked = !!o.digits;
     els.symbols.checked = !!o.symbols;
     els.unambiguous.checked = !!o.unambiguous;
+    setUuidVersion(o.uuid_version);
+    els.uuidUpper.checked = !!o.uuid_upper;
     updateRangeFill();
   }
 
@@ -242,8 +270,13 @@
     return '';
   }
 
-  /** Shows a password with upper case, digits and symbols coloured (no innerHTML). */
+  /**
+   * Shows a password with upper case, digits and symbols coloured (no
+   * innerHTML). UUIDs are shown as plain text: no colours, no added
+   * line-break chances.
+   */
   function renderPassword(target, pw) {
+    if (mode === 'uuid') { target.classList.remove('is-words'); target.textContent = pw; return; }
     if (breakable(target, pw, true)) { return; }
     target.textContent = '';
     for (var i = 0; i < pw.length; i++) {
@@ -322,6 +355,7 @@
 
   /** One password for the current settings (word list must be loaded). */
   function one(o) {
+    if (o.mode === 'uuid') { return G.uuid(o); }
     return o.mode === 'memorable' ? G.memorable(o, lists[listLang(o)]) : G.generate(o);
   }
 
@@ -393,10 +427,10 @@
   function syncSaveForm(o) {
     if (!els.saveForm) { return; }
     els.saveForm.querySelector('input[name="length"]').value = String(o.length);
-    ['mode', 'words', 'separator', 'wordlist'].forEach(function (name) {
+    ['mode', 'words', 'separator', 'wordlist', 'uuid_version'].forEach(function (name) {
       els.saveForm.querySelector('input[name="' + name + '"]').value = String(o[name]);
     });
-    ['lower', 'upper', 'digits', 'symbols', 'unambiguous', 'capitalize', 'number'].forEach(function (name) {
+    ['lower', 'upper', 'digits', 'symbols', 'unambiguous', 'capitalize', 'number', 'uuid_upper'].forEach(function (name) {
       els.saveForm.querySelector('input[name="' + name + '"]').value = o[name] ? '1' : '0';
     });
     // A new profile takes over the number of passwords of the selected one.
@@ -429,6 +463,13 @@
   [els.separator, els.capitalize, els.number].concat(els.wordlist ? [els.wordlist] : []).forEach(function (el) {
     el.addEventListener('change', regenerate);
   });
+  els.uuidButtons.forEach(function (b) {
+    b.addEventListener('click', function () {
+      setUuidVersion(b.getAttribute('data-uuid-version'));
+      regenerate();
+    });
+  });
+  els.uuidUpper.addEventListener('change', regenerate);
   els.words.addEventListener('change', function () {
     els.words.value = clamp(els.words.value, parseInt(els.words.min, 10), parseInt(els.words.max, 10), 5);
     regenerate();
@@ -484,7 +525,7 @@
 
   els.download.addEventListener('click', function () {
     var stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    App.download('passwords-' + stamp + '.txt', current.more.join('\n') + '\n');
+    App.download((mode === 'uuid' ? 'uuids-' : 'passwords-') + stamp + '.txt', current.more.join('\n') + '\n');
     App.snack(App.text('download-hint'));
     if (saveUrl) { saveList(); }
   });
@@ -497,6 +538,8 @@
   } else {
     var pressed = els.modeButtons.filter(function (b) { return b.getAttribute('aria-pressed') === 'true'; })[0];
     setMode(pressed ? pressed.getAttribute('data-mode') : 'random');
+    var pressedUuid = els.uuidButtons.filter(function (b) { return b.getAttribute('aria-pressed') === 'true'; })[0];
+    setUuidVersion(pressedUuid ? pressedUuid.getAttribute('data-uuid-version') : 4);
   }
   updateRangeFill();
   regenerate();

@@ -649,6 +649,19 @@
     update();
   });
 
+  // UUID version in profile and bookmark forms: show the hint of the
+  // chosen version only.
+  $all('[data-uuid-select]').forEach(function (select) {
+    var field = select.closest('.field');
+    var update = function () {
+      $all('[data-uuid-hint]', field).forEach(function (hint) {
+        hint.hidden = hint.getAttribute('data-uuid-hint') !== select.value;
+      });
+    };
+    select.addEventListener('change', update);
+    update();
+  });
+
   // --------------------------------------------------------------------
   // Number fields with minus/plus buttons (partials/stepper.php).
   // A press steps once; holding the button repeats after a short delay.
