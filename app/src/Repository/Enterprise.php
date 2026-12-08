@@ -52,9 +52,23 @@ final class Enterprise
 
     public const ACCESS_MINUTES = 60;
 
+    /** An approval that was not used within this time expires (hours). */
+    public const APPROVAL_HOURS = 72;
+
     public const PENDING = 'pending';
     public const APPROVED = 'approved';
     public const REJECTED = 'rejected';
+
+    /**
+     * Actions that need a second super admin while the four-eyes principle
+     * is on (or the company recovery key): see requestAction().
+     */
+    public const ACTION_FOUR_EYES_OFF = 'four_eyes_off';
+    public const ACTION_REMOVE = 'remove_superadmin';
+    public const ACTION_DISABLE = 'disable';
+    public const ACTIONS = [self::ACTION_FOUR_EYES_OFF, self::ACTION_REMOVE, self::ACTION_DISABLE];
+    /** A request for such an action expires after this many hours. */
+    public const ACTION_HOURS = 72;
 
     public static function enabled(): bool
     {
@@ -144,6 +158,7 @@ final class Enterprise
             $db->run('UPDATE {users} SET enterprise_ack_at = NULL');
             $db->run("UPDATE {enterprise_access} SET status = 'rejected', decided_at = ? WHERE status = 'pending'", [Users::now()]);
             $db->run("UPDATE {enterprise_access} SET expires_at = ? WHERE expires_at > ?", [Users::now(), Users::now()]);
+            $db->run("UPDATE {enterprise_actions} SET status = 'expired' WHERE status = 'pending'");
             foreach (['enterprise', 'enterprise_four_eyes'] as $name) {
                 Settings::set($name, '0');
             }
@@ -266,29 +281,232 @@ final class Enterprise
      */
     public static function removeSuperadmin(array $actor, array $target): ?string
     {
-        if ($target['role'] !== Users::ROLE_SUPERADMIN) {
-            return 'enterprise.error_not_superadmin';
-        }
-        if ((int) $target['id'] === (int) $actor['id']) {
-            return 'enterprise.error_self';
+        $error = self::removeBlocker($actor, $target);
+        if ($error !== null) {
+            return $error;
         }
         $db = Database::get();
         $db->transaction(function (Database $db) use ($actor, $target): void {
             $db->run('DELETE FROM {enterprise_keys} WHERE user_id = ?', [(int) $target['id']]);
             $db->run("UPDATE {users} SET role = 'admin', " . self::RESTORE_TWOFA . ' WHERE id = ?', [(int) $target['id']]);
-            if ((int) $db->value("SELECT COUNT(*) FROM {users} WHERE role = 'superadmin'") < 2) {
+            if (self::keyHolders() < 2) {
                 Settings::set('enterprise_four_eyes', '0');
             }
-            self::event('superadmin_removed', $actor, self::label($target));
+            $self = (int) $target['id'] === (int) $actor['id'];
+            self::event($self ? 'superadmin_stepped_down' : 'superadmin_removed', $actor, self::label($target));
         });
         return null;
     }
 
-    /** Super admins that hold a key. */
+    /**
+     * Why $actor may not remove $target from the super admins; null when
+     * allowed. A super admin may give up the role themselves. Always at
+     * least one super admin with a usable copy of the company key stays,
+     * and only a super admin who holds a key may remove others.
+     *
+     * @param array<string, mixed> $actor
+     * @param array<string, mixed> $target
+     */
+    public static function removeBlocker(array $actor, array $target): ?string
+    {
+        if ($target['role'] !== Users::ROLE_SUPERADMIN) {
+            return 'enterprise.error_not_superadmin';
+        }
+        $self = (int) $target['id'] === (int) $actor['id'];
+        if (!$self && !self::hasKey((int) $actor['id'])) {
+            return 'enterprise.error_no_key';
+        }
+        $remaining = (int) Database::get()->value(
+            "SELECT COUNT(*) FROM {enterprise_keys} k JOIN {users} u ON u.id = k.user_id
+             WHERE u.role = 'superadmin' AND u.status = 'active' AND u.id <> ?",
+            [(int) $target['id']],
+        );
+        if ($remaining < 1) {
+            return 'enterprise.error_last_key';
+        }
+        return null;
+    }
+
+    /** True when the user holds a copy of the company key. */
+    public static function hasKey(int $userId): bool
+    {
+        return (int) Database::get()->value('SELECT COUNT(*) FROM {enterprise_keys} WHERE user_id = ?', [$userId]) > 0;
+    }
+
+    // ------------------------------------------------------------------
+    // Actions that need a second super admin (four-eyes principle)
+
+    /** True when four_eyes_off, remove_superadmin and disable need a confirmation. */
+    public static function actionsNeedApproval(): bool
+    {
+        return self::fourEyes();
+    }
+
+    /**
+     * Records a request for a protected action and returns its id (an
+     * existing pending request for the same action is reused).
+     *
+     * @param array<string, mixed> $actor
+     * @param array<string, mixed>|null $target
+     */
+    public static function requestAction(array $actor, string $type, ?array $target = null): int
+    {
+        self::expireActions();
+        $existing = Database::get()->value(
+            "SELECT id FROM {enterprise_actions} WHERE type = ? AND status = 'pending' AND COALESCE(target_id, 0) = ?",
+            [$type, $target !== null ? (int) $target['id'] : 0],
+        );
+        if ($existing !== null) {
+            return (int) $existing;
+        }
+        $id = Database::get()->insert('enterprise_actions', [
+            'type'            => $type,
+            'target_id'       => $target !== null ? (int) $target['id'] : null,
+            'target_label'    => $target !== null ? self::label($target) : '',
+            'requested_by'    => (int) $actor['id'],
+            'requested_label' => self::label($actor),
+            'status'          => self::PENDING,
+            'created_at'      => Users::now(),
+        ]);
+        self::event('action_requested', $actor, $type . ($target !== null ? ': ' . self::label($target) : ''));
+        return $id;
+    }
+
+    /** Pending requests expire after ACTION_HOURS. */
+    public static function expireActions(): void
+    {
+        Database::get()->run(
+            "UPDATE {enterprise_actions} SET status = 'expired' WHERE status = 'pending' AND created_at < ?",
+            [gmdate('Y-m-d H:i:s', time() - self::ACTION_HOURS * 3600)],
+        );
+    }
+
+    /** @return list<array<string, mixed>> requests waiting for a confirmation */
+    public static function pendingActions(): array
+    {
+        self::expireActions();
+        return Database::get()->all("SELECT * FROM {enterprise_actions} WHERE status = 'pending' ORDER BY id");
+    }
+
+    public static function action(int $id): ?array
+    {
+        return Database::get()->one('SELECT * FROM {enterprise_actions} WHERE id = ?', [$id]);
+    }
+
+    /**
+     * Confirms or rejects a request. Only another super admin who holds a
+     * key may decide; on confirmation the action is carried out at once.
+     * Returns null or an error key.
+     *
+     * @param array<string, mixed> $actor
+     */
+    public static function decideAction(array $actor, int $id, bool $approve): ?string
+    {
+        self::expireActions();
+        $row = self::action($id);
+        if ($row === null || $row['status'] !== self::PENDING) {
+            return 'enterprise.error_request';
+        }
+        if ((int) $row['requested_by'] === (int) $actor['id']) {
+            return 'enterprise.error_own_request';
+        }
+        if (!self::hasKey((int) $actor['id'])) {
+            return 'enterprise.error_no_key';
+        }
+        $requester = $row['requested_by'] !== null ? Users::find((int) $row['requested_by']) : null;
+        if ($requester === null || $requester['role'] !== Users::ROLE_SUPERADMIN) {
+            return 'enterprise.error_request';
+        }
+        if ($approve) {
+            $error = self::execute($requester, $row);
+            if ($error !== null) {
+                return $error;
+            }
+            self::event('action_confirmed', $actor, self::actionLabel($row));
+        }
+        Database::get()->update('enterprise_actions', [
+            'status'        => $approve ? 'done' : self::REJECTED,
+            'decided_by'    => (int) $actor['id'],
+            'decided_label' => self::label($actor),
+            'decided_at'    => Users::now(),
+        ], ['id' => $id]);
+        if (!$approve) {
+            self::event('action_rejected', $actor, self::actionLabel($row));
+        }
+        return null;
+    }
+
+    /** "Requester → target" for the event log of a request. */
+    public static function actionLabel(array $row): string
+    {
+        return (string) $row['requested_label'] . ($row['target_label'] !== '' ? ' → ' . $row['target_label'] : '');
+    }
+
+    /**
+     * Carries out a protected action in the name of the super admin who
+     * asked for it.
+     *
+     * @param array<string, mixed> $actor
+     * @param array{type: string, target_id: int|string|null} $action
+     */
+    public static function execute(array $actor, array $action): ?string
+    {
+        switch ($action['type']) {
+            case self::ACTION_FOUR_EYES_OFF:
+                return self::setFourEyes($actor, false);
+            case self::ACTION_REMOVE:
+                $target = $action['target_id'] !== null ? Users::find((int) $action['target_id']) : null;
+                return $target === null ? 'enterprise.error_request' : self::removeSuperadmin($actor, $target);
+            case self::ACTION_DISABLE:
+                if (!self::hasKey((int) $actor['id']) && self::keyHolders() > 0) {
+                    return 'enterprise.error_no_key';
+                }
+                self::disable($actor);
+                return null;
+        }
+        return 'enterprise.error_request';
+    }
+
+    /**
+     * Carries out a protected action at once, confirmed with the company
+     * recovery key instead of a second super admin (no one else can, or
+     * no one else is there). Logged as such.
+     *
+     * @param array<string, mixed> $actor
+     * @param array<string, mixed>|null $target
+     */
+    public static function executeWithRecoveryKey(array $actor, string $type, ?array $target, string $recoveryKey): ?string
+    {
+        if (!self::recoveryKeyValid($recoveryKey)) {
+            return 'enterprise.error_recovery';
+        }
+        $error = self::execute($actor, ['type' => $type, 'target_id' => $target['id'] ?? null]);
+        if ($error === null) {
+            self::event('action_recovery_key', $actor, $target !== null ? self::label($target) : '');
+        }
+        return $error;
+    }
+
+    /** True when the company recovery key is right (for confirming without a second super admin). */
+    public static function recoveryKeyValid(string $recoveryKey): bool
+    {
+        if (trim($recoveryKey) === '' || !self::enabled()) {
+            return false;
+        }
+        $companySecret = Crypto::unwrapWithRecovery($recoveryKey, Settings::get('enterprise_recovery_enc'));
+        if ($companySecret === null) {
+            return false;
+        }
+        $ok = Crypto::publicFromSecret($companySecret) === self::publicKey();
+        sodium_memzero($companySecret);
+        return $ok;
+    }
+
+    /** Super admins that hold a key (and can sign in). */
     public static function keyHolders(): int
     {
         return (int) Database::get()->value(
-            "SELECT COUNT(*) FROM {enterprise_keys} k JOIN {users} u ON u.id = k.user_id WHERE u.role = 'superadmin'",
+            "SELECT COUNT(*) FROM {enterprise_keys} k JOIN {users} u ON u.id = k.user_id WHERE u.role = 'superadmin' AND u.status = 'active'",
         );
     }
 
@@ -385,6 +603,9 @@ final class Enterprise
         if ($row['expires_at'] !== null && (string) $row['expires_at'] <= $now) {
             return 'enterprise.error_expired';
         }
+        if (self::approvalExpired($row)) {
+            return 'enterprise.error_approval_expired';
+        }
         $target = $row['target_id'] !== null ? Users::find((int) $row['target_id']) : null;
         if ($target === null) {
             return 'enterprise.error_request';
@@ -422,7 +643,24 @@ final class Enterprise
         if ($access['status'] === self::APPROVED && $access['opened_at'] !== null) {
             return (string) $access['expires_at'] > Users::now() ? 'open' : 'closed';
         }
+        if (self::approvalExpired($access)) {
+            return 'expired';
+        }
         return (string) $access['status'];
+    }
+
+    /**
+     * True for an approved access that was never opened within
+     * APPROVAL_HOURS: an approval is meant for a concrete occasion.
+     *
+     * @param array<string, mixed> $access
+     */
+    public static function approvalExpired(array $access): bool
+    {
+        if ($access['status'] !== self::APPROVED || $access['opened_at'] !== null || $access['decided_at'] === null) {
+            return false;
+        }
+        return strtotime((string) $access['decided_at'] . ' UTC') + self::APPROVAL_HOURS * 3600 <= time();
     }
 
     /** Marks that the user was told about an opening. */

@@ -22,8 +22,22 @@ final class MimeParser
 {
     private const MAX_DEPTH = 20;
 
+    /**
+     * At most this many parts per message. A command mail needs a handful;
+     * a crafted mail of 1 MB could otherwise hold 100,000 parts and use a
+     * lot of memory in the cron job. Further parts are ignored.
+     */
+    public const MAX_PARTS = 100;
+
+    /** Parts still allowed while a message is parsed. */
+    private static int $budget = 0;
+
     public static function parse(string $raw, int $depth = 0): MimePart
     {
+        if ($depth === 0) {
+            self::$budget = self::MAX_PARTS;
+        }
+        self::$budget--;
         $part = new MimePart();
 
         // Split header and body
@@ -52,7 +66,10 @@ final class MimeParser
         $part->encoding = strtolower(trim((string)$part->header('content-transfer-encoding'))) ?: '7bit';
 
         if ($part->isMultipart() && !empty($params['boundary']) && $depth < self::MAX_DEPTH) {
-            foreach (self::splitMultipart($bodyRaw, $params['boundary']) as $childRaw) {
+            foreach (self::splitMultipart($bodyRaw, $params['boundary'], max(0, self::$budget)) as $childRaw) {
+                if (self::$budget <= 0) {
+                    break;
+                }
                 $part->children[] = self::parse($childRaw, $depth + 1);
             }
         } else {
@@ -108,7 +125,7 @@ final class MimeParser
     }
 
     /** @return list<string> */
-    private static function splitMultipart(string $body, string $boundary): array
+    private static function splitMultipart(string $body, string $boundary, int $max = PHP_INT_MAX): array
     {
         $delim = '--' . $boundary;
         $parts = [];
@@ -139,6 +156,9 @@ final class MimeParser
                     $end--;
                 }
                 $parts[] = substr($body, $start, max(0, $end - $start));
+                if (count($parts) >= $max) {
+                    return $parts; // the rest is not parsed (MAX_PARTS)
+                }
             }
             if ($closing) {
                 $start = null;
@@ -321,6 +341,26 @@ final class MimeParser
      * Splits an address list ("Name" <a@b>, c@d (comment), ...).
      * @return list<array{name:string, email:string}>
      */
+    /**
+     * The sender address of a message, only when it is unambiguous: exactly
+     * one From field (RFC 5322 allows one) with exactly one valid address.
+     * Two From fields could make the parser and the DKIM check look at
+     * different senders; then the mail is not trusted at all.
+     */
+    public static function singleFromAddress(MimePart $message): ?string
+    {
+        $fields = $message->headers['from'] ?? [];
+        if (count($fields) !== 1) {
+            return null;
+        }
+        $list = self::parseAddressList($fields[0]);
+        if (count($list) !== 1) {
+            return null;
+        }
+        $email = $list[0]['email'];
+        return filter_var($email, FILTER_VALIDATE_EMAIL) !== false ? $email : null;
+    }
+
     public static function parseAddressList(string $value): array
     {
         $value = trim($value);
@@ -379,7 +419,9 @@ final class MimeParser
                 $name = stripcslashes(substr($name, 1, -1));
             }
             $name = trim(self::decodeHeader($name));
-            $email = trim(self::decodeHeader(trim($email)), " \t\"'");
+            // RFC 2047: encoded words are allowed in the display name only,
+            // never in the address itself, so the address is not decoded.
+            $email = trim(trim($email), " \t\"'");
             if ($email === '' && $name === '') {
                 continue;
             }

@@ -136,6 +136,8 @@ final class App
         ['POST', '/admin/enterprise/rescue/{id}',  [C\EnterpriseController::class, 'rescue'],        'admin'],
         ['POST', '/admin/enterprise/access/{id}/approve', [C\EnterpriseController::class, 'approve'], 'admin'],
         ['POST', '/admin/enterprise/access/{id}/reject',  [C\EnterpriseController::class, 'reject'],  'admin'],
+        ['POST', '/admin/enterprise/actions/{id}/approve', [C\EnterpriseController::class, 'approveAction'], 'admin'],
+        ['POST', '/admin/enterprise/actions/{id}/reject',  [C\EnterpriseController::class, 'rejectAction'],  'admin'],
         ['GET',  '/admin/settings',                [C\AdminSettingsController::class, 'index'],    'admin'],
         ['POST', '/admin/settings',                [C\AdminSettingsController::class, 'save'],     'admin'],
         ['POST', '/admin/settings/mail',           [C\AdminSettingsController::class, 'mail'],     'admin'],

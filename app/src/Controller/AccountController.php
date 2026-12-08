@@ -77,9 +77,7 @@ final class AccountController extends Controller
         $user = $this->user();
         $secret = $this->secret();
         $back = (int) $user['must_change_password'] === 1 ? '/account/password-change' : '/account';
-        if (!password_verify(Request::postRaw('current_password'), (string) $user['password_hash'])) {
-            $this->back($back, 'error', 'account.error_current');
-        }
+        $this->checkCurrentPassword($back);
         $new = Request::postRaw('password');
         $error = AuthController::passwordError($new, Request::postRaw('password_confirm'), (string) $user['email'], (string) $user['name']);
         if ($error !== null) {
@@ -93,6 +91,8 @@ final class AccountController extends Controller
         // Other sessions are now signed out; keep this one.
         $fresh = Users::find((int) $user['id']);
         Auth::refreshSessionVersion((int) $fresh['session_version']);
+        // Other browsers are no longer "known"; this one stays known.
+        \Psp\Security\KnownDevice::remember($fresh);
         Auth::storeSecret($secret);
         sodium_memzero($secret);
         $this->back('/account', 'success', 'account.password_changed');
@@ -108,6 +108,10 @@ final class AccountController extends Controller
             $this->back('/account', 'error', 'enterprise.error_2fa_super');
         }
         $enable = Request::postBool('enabled');
+        if (!$enable) {
+            // Switching the second factor off needs the password.
+            $this->checkCurrentPassword('/account');
+        }
         Users::update((int) $user['id'], ['twofa_enabled' => $enable ? 1 : 0]);
         $this->back('/account', 'success', $enable ? 'account.2fa_on' : 'account.2fa_off');
     }
@@ -115,6 +119,7 @@ final class AccountController extends Controller
     public function backupCodes(): void
     {
         Response::noStore();
+        $this->checkCurrentPassword('/account');
         $codes = BackupCodes::regenerate((int) $this->user()['id']);
         $this->page('account/secrets', [
             'title'    => 'account.codes_title',
@@ -128,6 +133,7 @@ final class AccountController extends Controller
     public function recovery(): void
     {
         Response::noStore();
+        $this->checkCurrentPassword('/account');
         $user = $this->user();
         $secret = $this->secret();
         $recovery = Users::newRecoveryKey((int) $user['id'], $secret);
@@ -157,6 +163,7 @@ final class AccountController extends Controller
     {
         $version = Users::bumpSessionVersion((int) $this->user()['id']);
         Auth::refreshSessionVersion($version);
+        \Psp\Security\KnownDevice::remember(['session_version' => $version] + $this->user());
         $this->back('/account', 'success', 'account.sessions_done');
     }
 
@@ -201,9 +208,7 @@ final class AccountController extends Controller
         if ($blocked !== null) {
             $this->back('/account#own-data', 'error', $blocked);
         }
-        if (!password_verify(Request::postRaw('current_password'), (string) $user['password_hash'])) {
-            $this->back('/account#own-data', 'error', 'account.error_current');
-        }
+        $this->checkCurrentPassword('/account#own-data');
         $word = Lang::t('account.delete_word');
         if (mb_strtolower(trim(Request::post('confirm_word'))) !== mb_strtolower($word)) {
             $this->back('/account#own-data', 'error', 'account.delete_error_word', ['word' => $word]);

@@ -18,6 +18,7 @@
  * @var list<array<string, mixed>> $rescues  old histories waiting for a rescue
  * @var bool $fourEyes
  * @var int $keyHolders
+ * @var list<array<string, mixed>> $actions  protected actions waiting for a second super admin
  * @var array<string, mixed> $user
  *
  * @copyright 2026 Yves Apel
@@ -33,6 +34,16 @@ use Psp\Settings;
 use Psp\View;
 
 $meId = (int) $user['id'];
+// With the four-eyes principle, protected actions need a second super admin
+// or the company recovery key (optional field in each of these forms).
+$recoveryField = static function (string $id) use ($fourEyes): string {
+    if (!$fourEyes) {
+        return '';
+    }
+    return '<div class="field"><label for="' . $id . '">' . View::t('enterprise.action_recovery_label') . '</label>'
+        . '<input type="text" id="' . $id . '" name="company_recovery_key" class="mono" autocomplete="off" spellcheck="false">'
+        . '<p class="hint">' . View::t('enterprise.action_recovery_hint') . '</p></div>';
+};
 ?>
 <div class="page-head">
     <h1><?= View::t('enterprise.title') ?></h1>
@@ -103,6 +114,33 @@ $meId = (int) $user['id'];
         </div>
         <button type="submit" class="btn btn-outline"><?= View::t('enterprise.recover') ?></button>
     </form>
+</div>
+<?php endif; ?>
+
+<?php if ($isSuper && $actions !== []): ?>
+<div class="card" id="actions">
+    <div class="card-title"><?= View::icon('visibility') ?><h2><?= View::t('enterprise.actions_title') ?></h2></div>
+    <p class="small"><?= View::t('enterprise.actions_intro', ['hours' => \Psp\Repository\Enterprise::ACTION_HOURS]) ?></p>
+    <ul class="list">
+        <?php foreach ($actions as $a): ?>
+            <li class="row">
+                <div class="grow">
+                    <strong><?= View::t('enterprise.action_' . $a['type'], ['name' => $a['target_label']]) ?></strong>
+                    <div class="small muted"><?= View::tHtml('enterprise.requested_by', ['name' => $a['requested_label']], ['date' => View::date($a['created_at'])]) ?></div>
+                </div>
+                <?php if ((int) $a['requested_by'] !== $meId && $hasKey): ?>
+                    <form method="post" action="<?= View::url('/admin/enterprise/actions/' . (int) $a['id'] . '/approve') ?>">
+                        <?= Csrf::field() ?><button type="submit" class="btn"><?= View::t('enterprise.action_confirm') ?></button>
+                    </form>
+                    <form method="post" action="<?= View::url('/admin/enterprise/actions/' . (int) $a['id'] . '/reject') ?>">
+                        <?= Csrf::field() ?><button type="submit" class="btn btn-outline"><?= View::t('enterprise.reject') ?></button>
+                    </form>
+                <?php else: ?>
+                    <span class="chip"><?= View::t('enterprise.waiting') ?></span>
+                <?php endif; ?>
+            </li>
+        <?php endforeach; ?>
+    </ul>
 </div>
 <?php endif; ?>
 
@@ -218,10 +256,21 @@ $meId = (int) $user['id'];
                 <?php if ($isSuper && (int) $s['id'] !== $meId): ?>
                     <details>
                         <summary class="btn-icon" title="<?= View::t('enterprise.superadmin_remove') ?>"><?= View::icon('delete') ?></summary>
-                        <form method="post" action="<?= View::url('/admin/enterprise/superadmins/' . (int) $s['id'] . '/remove') ?>" class="confirm-box">
+                        <form method="post" action="<?= View::url('/admin/enterprise/superadmins/' . (int) $s['id'] . '/remove') ?>" class="confirm-box"<?= $fourEyes ? ' data-inline' : '' ?>>
                             <?= Csrf::field() ?>
                             <p class="small"><?= View::t('enterprise.superadmin_remove_confirm', ['name' => trim($s['name']) !== '' ? $s['name'] : $s['email']]) ?></p>
+                            <?php if ($fourEyes): ?><p class="small"><?= View::t('enterprise.action_needs_second') ?></p><?php endif; ?>
+                            <?= $recoveryField('rk-remove-' . (int) $s['id']) ?>
                             <button type="submit" class="btn btn-danger"><?= View::t('enterprise.superadmin_remove') ?></button>
+                        </form>
+                    </details>
+                <?php elseif ($isSuper && count($superadmins) > 1): ?>
+                    <details>
+                        <summary class="btn-icon" title="<?= View::t('enterprise.step_down') ?>"><?= View::icon('logout') ?></summary>
+                        <form method="post" action="<?= View::url('/admin/enterprise/superadmins/' . (int) $s['id'] . '/remove') ?>" class="confirm-box">
+                            <?= Csrf::field() ?>
+                            <p class="small"><?= View::t('enterprise.step_down_confirm') ?></p>
+                            <button type="submit" class="btn btn-danger"><?= View::t('enterprise.step_down') ?></button>
                         </form>
                     </details>
                 <?php endif; ?>
@@ -261,6 +310,7 @@ $meId = (int) $user['id'];
         <form method="post" action="<?= View::url('/admin/enterprise/four-eyes') ?>">
             <?= Csrf::field() ?>
             <input type="hidden" name="on" value="<?= $fourEyes ? '0' : '1' ?>">
+            <?php if ($fourEyes): ?><p class="small"><?= View::t('enterprise.action_needs_second') ?></p><?= $recoveryField('rk-four-eyes') ?><?php endif; ?>
             <div class="test-row">
                 <span class="chip<?= $fourEyes ? ' chip-primary' : '' ?>"><?= View::t($fourEyes ? 'enterprise.four_eyes_on' : 'enterprise.four_eyes_off') ?></span>
                 <button type="submit" class="btn btn-outline"<?= !$fourEyes && $keyHolders < 2 ? ' disabled' : '' ?>><?= View::t($fourEyes ? 'enterprise.four_eyes_disable' : 'enterprise.four_eyes_enable') ?></button>
@@ -371,6 +421,8 @@ $meId = (int) $user['id'];
                 <input type="text" id="ent-off-word" name="confirm_word" autocomplete="off" required
                        placeholder="<?= EnterpriseController::WORD_OFF ?>" data-confirm-word="<?= EnterpriseController::WORD_OFF ?>">
             </div>
+            <?php if ($fourEyes): ?><p class="small"><?= View::t('enterprise.action_needs_second') ?></p><?php endif; ?>
+            <?= $recoveryField('rk-disable') ?>
             <button type="submit" class="btn btn-danger"><?= View::t('enterprise.disable') ?></button>
         </form>
     </details>

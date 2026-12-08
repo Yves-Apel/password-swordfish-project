@@ -27,10 +27,15 @@ final class MailSenderController extends Controller
 {
     private const BACK = '/account#mail-commands';
 
+    /** Confirmation mails per user and day (to other people's addresses, so limited). */
+    public const CONFIRM_LIMIT = 10;
+    private const CONFIRM_KIND = 'confirm';
+
     public function add(): void
     {
         $user = $this->user();
         $email = Request::post('email');
+        $this->checkConfirmLimit($user);
         $result = MailSenders::add($user, $email);
         if (is_string($result)) {
             $this->back(self::BACK, $result === 'exists' ? 'info' : 'error', 'senders.error_' . $result, ['email' => $email]);
@@ -67,6 +72,7 @@ final class MailSenderController extends Controller
         if ($email === '?') {
             $this->back(self::BACK, 'error', 'senders.error_unreadable');
         }
+        $this->checkConfirmLimit($user);
         $token = MailSenders::newConfirmToken($id, $email);
         $this->sendConfirmation((string) $user['name'], $email, $token)
             ? $this->back(self::BACK, 'success', 'senders.resent', ['email' => $email])
@@ -160,13 +166,31 @@ final class MailSenderController extends Controller
         }
     }
 
+    /**
+     * The mails go to addresses the user only claims to own, so they are
+     * limited per day (no spam through the installation's mail server).
+     *
+     * @param array<string, mixed> $user
+     */
+    private function checkConfirmLimit(array $user): void
+    {
+        if (\Psp\Security\Limits::countSince((int) $user['id'], self::CONFIRM_KIND, 86400) >= self::CONFIRM_LIMIT) {
+            $this->back(self::BACK, 'error', 'senders.error_mail_limit', ['max' => self::CONFIRM_LIMIT]);
+        }
+    }
+
     private function sendConfirmation(string $name, string $email, string $token): bool
     {
+        \Psp\Security\Limits::record((int) $this->user()['id'], self::CONFIRM_KIND);
         $url = Url::to('/mail-sender/confirm', [], true) . '#t=' . $token;
-        return Mailer::send($email, Lang::t('mail.sender.subject'), [
-            Lang::t('mail.sender.intro', ['name' => $name !== '' ? $name : Lang::t('mail.sender.someone')]),
-            Lang::t('mail.sender.validity'),
-            Lang::t('mail.sender.ignore'),
-        ], ['button' => [Lang::t('mail.sender.button'), $url]]);
+        // A fixed first sentence; the name the account holder chose comes
+        // later and labelled, so it cannot pose as the message of the mail.
+        $paragraphs = [Lang::t('mail.sender.intro')];
+        if (trim($name) !== '') {
+            $paragraphs[] = Lang::t('mail.sender.account', ['name' => mb_substr(trim($name), 0, 100)]);
+        }
+        $paragraphs[] = Lang::t('mail.sender.validity');
+        $paragraphs[] = Lang::t('mail.sender.ignore');
+        return Mailer::send($email, Lang::t('mail.sender.subject'), $paragraphs, ['button' => [Lang::t('mail.sender.button'), $url]]);
     }
 }

@@ -22,6 +22,7 @@ use Psp\Repository\LoginEvents;
 use Psp\Repository\Users;
 use Psp\Request;
 use Psp\Response;
+use Psp\Security\KnownDevice;
 use Psp\Security\RateLimiter;
 use Psp\Session;
 use Psp\Url;
@@ -40,6 +41,9 @@ final class AuthController extends Controller
     private const LIMIT_RESEND = [3, 900];
     public const LIMIT_FORGOT_IP = [5, 3600];
     public const LIMIT_FORGOT_EMAIL = [3, 3600];
+    /** Wrong login codes within a day (since the last password change) that block the code login for a day. */
+    public const CODE_BLOCK_AFTER = 20;
+    public const CODE_BLOCK_SECONDS = 86400;
 
     // ------------------------------------------------------------------
     // Login
@@ -66,17 +70,26 @@ final class AuthController extends Controller
         $email = Users::normalizeEmail(Request::post('email'));
         $password = Request::postRaw('password');
         $next = Url::safeNext(Request::post('next')) ?? '';
-        $ipScope = 'login-ip:' . Request::ip();
-        $emailScope = 'login-email:' . $email;
+        $user = $email !== '' ? Users::findByEmail($email) : null;
+        $known = $user !== null ? KnownDevice::token($user) : null;
+        $ipScope = 'login-ip:' . Request::ipScope();
+        // The database finds an account under many spellings of its address
+        // ("bób@", invisible characters …), so known accounts are counted by
+        // their id and unknown addresses by a loose key. A browser that
+        // signed in before has a counter of its own: strangers cannot lock
+        // the real user out (KnownDevice).
+        $accountScope = self::accountScope($email, $user, $known);
+        // Parallel attempts for the same account wait for each other, so
+        // sending many requests at once does not pass the limit.
+        RateLimiter::lock($accountScope);
 
         if (RateLimiter::tooMany($ipScope, ...self::LIMIT_LOGIN_IP)
-            || RateLimiter::tooMany($emailScope, ...self::LIMIT_LOGIN_EMAIL)
+            || RateLimiter::tooMany($accountScope, ...self::LIMIT_LOGIN_EMAIL)
         ) {
-            LoginEvents::add(Users::findByEmail($email)['id'] ?? null, LoginEvents::THROTTLED);
+            LoginEvents::add($user !== null ? (int) $user['id'] : null, LoginEvents::THROTTLED);
             $this->publicPage('auth/login', ['email' => $email, 'error' => 'login.error_rate', 'next' => $next], 429);
         }
 
-        $user = $email !== '' ? Users::findByEmail($email) : null;
         // Verify against a dummy hash for unknown accounts so that the
         // response time does not reveal whether an address exists.
         $hash = (string) ($user['password_hash'] ?? '$argon2id$v=19$m=65536,t=4,p=1$ZjdhWHF3SzFZNG03R0lHeg$/qvtaNPJWCFmmp3SyF4LxnN0/u9QMAyyXEwj8A9r4xM');
@@ -91,7 +104,7 @@ final class AuthController extends Controller
         if ($user === null || $user['status'] !== Users::STATUS_ACTIVE || !$passwordOk) {
             LoginEvents::add($user !== null ? (int) $user['id'] : null, LoginEvents::FAILED);
             RateLimiter::hit($ipScope);
-            RateLimiter::hit($emailScope);
+            RateLimiter::hit($accountScope);
             $this->publicPage('auth/login', ['email' => $email, 'error' => 'login.error_invalid', 'next' => $next], 401);
         }
 
@@ -102,7 +115,15 @@ final class AuthController extends Controller
         if (password_needs_rehash($hash, defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_DEFAULT)) {
             Users::update((int) $user['id'], ['password_hash' => Crypto::hashPassword($password)]);
         }
-        RateLimiter::clear($emailScope);
+        RateLimiter::clear($accountScope);
+
+        // Too many wrong login codes: someone knows the password. No new
+        // code is sent until a day has passed or the password was changed.
+        if (Auth::needsSecondFactor($user) && self::codeBlocked($user)) {
+            sodium_memzero($secret);
+            LoginEvents::add((int) $user['id'], LoginEvents::THROTTLED);
+            $this->publicPage('auth/login', ['email' => $email, 'error' => 'login.error_code_blocked', 'next' => $next], 429);
+        }
 
         Auth::beginLogin($user, $secret);
         sodium_memzero($secret);
@@ -136,6 +157,11 @@ final class AuthController extends Controller
         if ($user === null || !Csrf::valid()) {
             Response::redirect('/login');
         }
+        // Locked (or otherwise changed) while the code was on its way.
+        if ($user['status'] !== Users::STATUS_ACTIVE) {
+            Auth::logout();
+            Response::redirect('/login');
+        }
         $scope = 'code:' . $user['id'];
         if (RateLimiter::tooMany($scope, ...self::LIMIT_CODE)) {
             Auth::logout();
@@ -156,6 +182,11 @@ final class AuthController extends Controller
         if (!$ok) {
             LoginEvents::add((int) $user['id'], LoginEvents::CODE_FAILED);
             RateLimiter::hit($scope);
+            if (self::codeFailures($user) >= self::CODE_BLOCK_AFTER) {
+                self::blockCodeLogin($user);
+                Auth::logout();
+                $this->publicPage('auth/login', ['email' => '', 'error' => 'login.error_code_blocked', 'next' => ''], 429);
+            }
             $this->publicPage('auth/code', ['mailFailed' => false, 'error' => 'code.error_invalid', 'notice' => null], 401);
         }
 
@@ -182,12 +213,75 @@ final class AuthController extends Controller
         $this->publicPage('auth/code', ['mailFailed' => false, 'error' => null, 'notice' => $notice]);
     }
 
+    /**
+     * Signs out. Also with an outdated token (e.g. an old tab after signing
+     * in again): signing out must never silently keep the session. The
+     * origin check of every POST request still applies.
+     */
     public function logout(): void
     {
-        if (Session::active() && Csrf::valid()) {
-            Auth::logout();
-        }
+        Auth::logout();
         Response::redirect('/login');
+    }
+
+    /**
+     * The counter for wrong passwords: per known device, per account (all
+     * spellings of its address together) or per loose address key.
+     *
+     * @param array<string, mixed>|null $user
+     */
+    public static function accountScope(string $email, ?array $user, ?string $knownToken): string
+    {
+        return match (true) {
+            $knownToken !== null => 'login-device:' . $knownToken,
+            $user !== null       => 'login-user:' . (int) $user['id'],
+            default              => 'login-email:' . Users::rateKey($email),
+        };
+    }
+
+    // ------------------------------------------------------------------
+    // Wrong login codes (someone who knows the password guesses codes)
+    // ------------------------------------------------------------------
+
+    /** Start of the period that counts: the last day, but not before the last password change. */
+    private static function codePeriodStart(array $user): string
+    {
+        $since = gmdate('Y-m-d H:i:s', time() - self::CODE_BLOCK_SECONDS);
+        $changed = (string) ($user['password_changed_at'] ?? '');
+        return $changed !== '' && $changed > $since ? $changed : $since;
+    }
+
+    /** @param array<string, mixed> $user */
+    public static function codeFailures(array $user): int
+    {
+        return LoginEvents::countSince((int) $user['id'], LoginEvents::CODE_FAILED, self::codePeriodStart($user));
+    }
+
+    /** @param array<string, mixed> $user */
+    public static function codeBlocked(array $user): bool
+    {
+        return LoginEvents::countSince((int) $user['id'], LoginEvents::CODE_BLOCKED, self::codePeriodStart($user)) > 0;
+    }
+
+    /**
+     * Blocks the code login for a day and tells the user once: whoever
+     * typed the codes knew the password.
+     *
+     * @param array<string, mixed> $user
+     */
+    private static function blockCodeLogin(array $user): void
+    {
+        if (self::codeBlocked($user)) {
+            return;
+        }
+        LoginEvents::add((int) $user['id'], LoginEvents::CODE_BLOCKED);
+        $lang = (string) $user['lang'];
+        Mailer::send((string) $user['email'], Lang::t('mail.code_blocked.subject', [], $lang), [
+            Lang::t('mail.hello', ['name' => $user['name'] ?: $user['email']], $lang),
+            Lang::t('mail.code_blocked.intro', ['count' => self::CODE_BLOCK_AFTER], $lang),
+            Lang::t('mail.code_blocked.action', [], $lang),
+            Lang::t('mail.code_blocked.not_you', [], $lang),
+        ], ['button' => [Lang::t('mail.code_blocked.button', [], $lang), Url::to('/forgot', [], true)]]);
     }
 
     // ------------------------------------------------------------------
@@ -214,7 +308,9 @@ final class AuthController extends Controller
 
         $user = Users::validEmail($email) ? Users::findByEmail($email) : null;
         if ($user !== null && $user['status'] === Users::STATUS_ACTIVE) {
-            self::sendResetMail($user, false);
+            // Sent after the answer, so the response time does not tell
+            // whether the account exists; the mail is not delayed.
+            Response::afterResponse(static fn () => self::sendResetMail($user, false));
         }
         // Same answer whether or not the account exists.
         $this->publicPage('auth/forgot', ['sent' => true, 'error' => null]);
@@ -277,7 +373,7 @@ final class AuthController extends Controller
             LoginEvents::add((int) $user['id'], LoginEvents::PASSWORD_RESET);
         }
         Tokens::consume((int) $token['id']);
-        RateLimiter::clear('login-email:' . $user['email']);
+        RateLimiter::clear('login-user:' . (int) $user['id']);
 
         $this->publicPage('auth/secrets', [
             'title'    => 'reset.done_title',

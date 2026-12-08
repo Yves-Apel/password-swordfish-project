@@ -66,6 +66,7 @@ final class GeneratorController extends Controller
             'options'   => Profiles::systemOptions(),
             'activeId'  => 0,
             'mainClass' => 'wide',
+            'hideVersion' => true,
         ] + self::shared());
     }
 

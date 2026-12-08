@@ -59,7 +59,7 @@ $public = $public ?? false;
      data-max-length="<?= (int) $limits['maxLength'] ?>"
      data-max-count="<?= (int) $limits['maxCount'] ?>"
      data-save-url="<?= $public ? '' : View::e(Url::to('/api/history')) ?>"
-     data-words-url="<?= View::e(Url::to('/words', ['v' => PSP_VERSION])) ?>"
+     data-words-url="<?= View::e(Url::to('/words', ['v' => Url::versionToken()])) ?>"
      data-wordlist="<?= View::e($wordlist) ?>"
      data-default-url="<?= View::e(Url::to('/profiles/0/default')) ?>">
 

@@ -39,7 +39,7 @@ final class Mailer
 
     public static function configured(): bool
     {
-        return Settings::get('smtp_host') !== '' && Settings::get('smtp_from') !== '';
+        return MailConfig::smtpConfigured();
     }
 
     /**
@@ -74,25 +74,25 @@ final class Mailer
         $mail = new PHPMailer(true);
         try {
             $mail->isSMTP();
-            $mail->Host = Settings::get('smtp_host');
-            $mail->Port = Settings::int('smtp_port');
-            $encryption = Settings::get('smtp_encryption');
+            $smtp = MailConfig::smtp();
+            $mail->Host = $smtp['host'];
+            $mail->Port = $smtp['port'];
+            $encryption = $smtp['encryption'];
             $mail->SMTPSecure = match ($encryption) {
                 'ssl'      => PHPMailer::ENCRYPTION_SMTPS,
                 'starttls' => PHPMailer::ENCRYPTION_STARTTLS,
                 default    => '',
             };
             $mail->SMTPAutoTLS = $encryption !== 'none';
-            $user = Settings::get('smtp_user');
-            if ($user !== '') {
+            if ($smtp['user'] !== '') {
                 $mail->SMTPAuth = true;
-                $mail->Username = $user;
-                $mail->Password = Settings::secret('smtp_pass');
+                $mail->Username = $smtp['user'];
+                $mail->Password = $smtp['pass'];
             }
             $mail->Timeout = 20;
             $mail->CharSet = PHPMailer::CHARSET_UTF8;
 
-            $from = Settings::get('smtp_from');
+            $from = $smtp['from'];
             $domain = substr((string) strrchr($from, '@'), 1);
             if ($domain !== '') {
                 // Message-ID and HELO use the sender domain instead of the

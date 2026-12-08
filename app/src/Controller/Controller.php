@@ -47,7 +47,7 @@ abstract class Controller
      */
     protected function backInline(string $path, string $target, string $type, string $key, array $params = []): never
     {
-        Session::set(View::INLINE_RESULT, ['target' => $target, 'type' => $type, 'message' => Lang::t($key, $params)]);
+        Session::setSealed(View::INLINE_RESULT, ['target' => $target, 'type' => $type, 'message' => Lang::t($key, $params)]);
         Response::redirect($path . '#' . $target);
     }
 
@@ -58,6 +58,32 @@ abstract class Controller
     }
 
     /** @return array<string, mixed> the logged-in user (routes guarantee it) */
+    /** Wrong current passwords before the session is ended: [max, window in seconds]. */
+    public const LIMIT_CURRENT_PASSWORD = [5, 900];
+
+    /**
+     * Checks the current password typed into a form (field
+     * current_password) before a sensitive change. Wrong guesses are
+     * limited: after five within 15 minutes the session ends, so a stolen
+     * session cannot be used to find out the password.
+     */
+    protected function checkCurrentPassword(string $back, string $field = 'current_password', string $errorKey = 'account.error_current'): void
+    {
+        $user = $this->user();
+        $scope = 'current-password:' . (int) $user['id'];
+        \Psp\Security\RateLimiter::lock($scope);
+        if (\Psp\Security\RateLimiter::tooMany($scope, ...self::LIMIT_CURRENT_PASSWORD)) {
+            \Psp\Repository\LoginEvents::add((int) $user['id'], \Psp\Repository\LoginEvents::THROTTLED);
+            \Psp\Auth::logout();
+            $this->publicPage('auth/login', ['email' => '', 'error' => 'login.error_signed_out_password', 'next' => ''], 429);
+        }
+        if (!password_verify(Request::postRaw($field), (string) $user['password_hash'])) {
+            \Psp\Security\RateLimiter::hit($scope);
+            $this->back($back, 'error', $errorKey);
+        }
+        \Psp\Security\RateLimiter::clear($scope);
+    }
+
     protected function user(): array
     {
         return Auth::user() ?? throw new \LogicException('No user.');

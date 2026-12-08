@@ -25,7 +25,7 @@ namespace Psp;
 final class Migrator
 {
     /** Highest migration number shipped with this version. */
-    public const LATEST = 13;
+    public const LATEST = 15;
 
     public function __construct(private readonly Database $db)
     {

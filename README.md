@@ -11,7 +11,7 @@ history, functional bookmarks and passwords by e-mail.
 
 ![The generator with a coloured password, more passwords and a strength gauge](docs/images/screenshots/desktop-generator.png)
 
-> **Status:** version 1.1.0. The code works and
+> **Status:** version 1.2.0. The code works and
 > is tested. Use it at your own risk.
 
 ## What it does
@@ -98,8 +98,9 @@ address in a browser.
 2. Create a database and an e-mail account for outgoing mail.
 3. Upload the folder to your web hosting and point the document root of
    your (sub)domain to `public/`.
-4. Open the address in a browser: the installer asks for the database, the
-   first administrator and the mail settings.
+4. Open the address in a browser: the installer asks for a code from a file
+   on your server (so that only you can install), the database, the first
+   administrator and the mail servers (stored in `config/config.php`).
 5. Store the recovery key and the emergency codes it shows, and set up the
    cron job it names.
 

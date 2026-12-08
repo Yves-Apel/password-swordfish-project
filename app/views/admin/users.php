@@ -68,7 +68,9 @@ $sortHead = static function (string $key, string $label) use ($sort, $dir): stri
             </thead>
             <tbody>
             <?php foreach ($users as $u): ?>
-                <?php $id = (int) $u['id']; $isMe = $id === (int) $user['id']; ?>
+                <?php $id = (int) $u['id']; $isMe = $id === (int) $user['id'];
+                // Super admins are unlocked or asked for a new password only by super admins.
+                $mayManage = $u['role'] !== 'superadmin' || $user['role'] === 'superadmin'; ?>
                 <tr>
                     <td>
                         <strong><?= View::e($u['name'] !== '' ? $u['name'] : '–') ?></strong><?= $isMe ? '<span class="chip">' . View::t('admin.users.you') . '</span>' : '' ?>
@@ -118,7 +120,7 @@ $sortHead = static function (string $key, string $label) use ($sort, $dir): stri
                                     <button type="submit" class="btn-icon" title="<?= View::t('admin.users.resend_invite') ?>" aria-label="<?= View::t('admin.users.resend_invite') ?>"><?= View::icon('mail') ?></button>
                                 </form>
                             <?php endif; ?>
-                            <?php if ($u['status'] === 'active' && !$isMe): ?>
+                            <?php if ($u['status'] === 'active' && !$isMe && $mayManage): ?>
                                 <?php if ((int) $u['must_change_password'] === 1): ?>
                                     <?= $confirmForm('/admin/users/' . $id . '/password-change', 'lock_reset', View::t('admin.users.pw_change_cancel'),
                                         View::t('admin.users.pw_change_cancel_question', ['email' => $u['email']]), View::t('admin.users.pw_change_cancel'), ['required' => '0']) ?>
@@ -127,7 +129,7 @@ $sortHead = static function (string $key, string $label) use ($sort, $dir): stri
                                         View::t('admin.users.pw_change_question', ['email' => $u['email']]), View::t('admin.users.pw_change'), ['required' => '1']) ?>
                                 <?php endif; ?>
                             <?php endif; ?>
-                            <?php if ($u['status'] === 'locked'): ?>
+                            <?php if ($u['status'] === 'locked' && $mayManage): ?>
                                 <?= $confirmForm('/admin/users/' . $id . '/unlock', 'lock_open', View::t('admin.users.unlock'),
                                     View::t('admin.users.unlock_question', ['email' => $u['email']]), View::t('admin.users.unlock')) ?>
                             <?php // array_key_exists: "?? " would treat the null (= allowed) like a missing entry. ?>

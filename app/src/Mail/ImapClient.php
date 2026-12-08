@@ -74,6 +74,14 @@ final class ImapClient implements Mailbox
 
         if ($security === 'tls') {
             $this->command('STARTTLS');
+            // Anything after the answer to STARTTLS was sent before the
+            // encryption started; it must not be read as if it came through
+            // it (someone in between could insert answers). Abort instead,
+            // like PHPMailer since 7.4.0 for SMTP.
+            $meta = stream_get_meta_data($this->sock);
+            if ((int) ($meta['unread_bytes'] ?? 0) > 0) {
+                throw new ImapException(self::msg('Unexpected data before the encryption started; connection aborted.'));
+            }
             $ok = @stream_socket_enable_crypto($this->sock, true, STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT | STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT);
             if ($ok !== true) {
                 throw new ImapException(self::msg('STARTTLS encryption could not be established.'));

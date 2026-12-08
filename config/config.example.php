@@ -42,9 +42,33 @@ return [
         // code (e.g. when mail delivery fails). Set back to false afterwards.
         'disable_2fa' => false,
     ],
+    // Mail servers (since 1.2.0 only here, not in the web interface).
     'mail' => [
         // 'smtp' in production. 'log' writes mails to storage/logs/mail.log
         // instead of sending them (local development only).
         'transport' => 'smtp',
+        // Outgoing mail: invitations, login codes, password resets.
+        // encryption: 'starttls' (usually port 587), 'ssl' (usually port 465) or 'none'.
+        'smtp' => [
+            'host'       => 'mail.example.com',
+            'port'       => 587,
+            'encryption' => 'starttls',
+            'user'       => 'noreply@example.com',
+            'pass'       => 'mail_password',
+            'from'       => 'noreply@example.com',
+        ],
+        // Optional: system mailbox for passwords by e-mail (a mailbox only for
+        // this purpose; every mail in it is deleted after reading).
+        // encryption: 'ssl' (usually port 993) or 'tls' (STARTTLS, usually port 143).
+        // address: the address users write to, if it differs from 'user'.
+        'imap' => [
+            'host'       => '',
+            'port'       => 993,
+            'encryption' => 'ssl',
+            'user'       => '',
+            'pass'       => '',
+            'folder'     => 'INBOX',
+            'address'    => '',
+        ],
     ],
 ];

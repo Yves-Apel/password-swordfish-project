@@ -64,7 +64,7 @@ final class EnterpriseController extends Controller
         $mine = array_values(array_filter(
             Enterprise::accessLog(),
             static fn (array $a): bool => (int) $a['requested_by'] === (int) $me['id'] && $a['status'] === Enterprise::APPROVED
-                && ($a['expires_at'] === null || (string) $a['expires_at'] > Users::now()),
+                && ($a['expires_at'] === null || (string) $a['expires_at'] > Users::now()) && !Enterprise::approvalExpired($a),
         ));
         $this->page('admin/enterprise', [
             'title'       => 'enterprise.title',
@@ -82,6 +82,7 @@ final class EnterpriseController extends Controller
             'rescues'     => Enterprise::rescues(),
             'fourEyes'    => Enterprise::fourEyes(),
             'keyHolders'  => Enterprise::keyHolders(),
+            'actions'     => Enterprise::enabled() ? Enterprise::pendingActions() : [],
         ]);
     }
 
@@ -94,9 +95,7 @@ final class EnterpriseController extends Controller
         if (!Enterprise::canEnable((int) $me['id'])) {
             $this->back(self::BACK, 'error', 'enterprise.error_not_empty');
         }
-        if (!password_verify(Request::postRaw('password'), (string) $me['password_hash'])) {
-            $this->back(self::BACK, 'error', 'enterprise.error_password');
-        }
+        $this->checkCurrentPassword(self::BACK, 'password', 'enterprise.error_password');
         if (Request::post('confirm_word') !== self::WORD_ON) {
             $this->back(self::BACK, 'error', 'enterprise.error_word');
         }
@@ -107,15 +106,98 @@ final class EnterpriseController extends Controller
     public function disable(): void
     {
         $me = $this->requireSuperadmin();
-        if (!password_verify(Request::postRaw('password'), (string) $me['password_hash'])) {
-            $this->back(self::BACK, 'error', 'enterprise.error_password');
-        }
+        $this->checkCurrentPassword(self::BACK, 'password', 'enterprise.error_password');
         if (Request::post('confirm_word') !== self::WORD_OFF) {
             $this->back(self::BACK, 'error', 'enterprise.error_word');
         }
-        Enterprise::disable($me);
-        $this->mailAll('disabled');
-        $this->back(self::BACK, 'success', 'enterprise.disabled_done');
+        $this->protectedAction($me, Enterprise::ACTION_DISABLE, null, '#disable');
+    }
+
+    /**
+     * Carries out an action that needs a second super admin while the
+     * four-eyes principle is on: with the company recovery key at once,
+     * otherwise as a request the others confirm. Without four-eyes it runs
+     * at once and the other super admins are told by mail.
+     *
+     * @param array<string, mixed> $me
+     * @param array<string, mixed>|null $target
+     */
+    private function protectedAction(array $me, string $type, ?array $target, string $anchor): never
+    {
+        $recoveryKey = Request::post('company_recovery_key');
+        if (Enterprise::actionsNeedApproval()) {
+            if ($recoveryKey !== '') {
+                $error = Enterprise::executeWithRecoveryKey($me, $type, $target, $recoveryKey);
+                if ($error !== null) {
+                    $this->back(self::BACK . $anchor, 'error', $error);
+                }
+                $this->afterAction($me, $type, $target, 'recovery');
+            }
+            if ($type === Enterprise::ACTION_REMOVE && $target !== null) {
+                $error = Enterprise::removeBlocker($me, $target);
+                if ($error !== null) {
+                    $this->back(self::BACK . $anchor, 'error', $error);
+                }
+            }
+            $id = Enterprise::requestAction($me, $type, $target);
+            $this->mailActionRequest($me, Enterprise::action($id) ?? []);
+            $this->back(self::BACK . '#actions', 'success', 'enterprise.action_requested');
+        }
+        $error = Enterprise::execute($me, ['type' => $type, 'target_id' => $target['id'] ?? null]);
+        if ($error !== null) {
+            $this->back(self::BACK . $anchor, 'error', $error);
+        }
+        $this->afterAction($me, $type, $target, 'direct');
+    }
+
+    /**
+     * Mails and the message after a protected action was carried out.
+     *
+     * @param array<string, mixed> $actor
+     * @param array<string, mixed>|null $target
+     */
+    private function afterAction(array $actor, string $type, ?array $target, string $how): never
+    {
+        if ($type === Enterprise::ACTION_DISABLE) {
+            $this->mailAll('disabled');
+            $this->back(self::BACK, 'success', 'enterprise.disabled_done');
+        }
+        $this->mailActionDone($actor, $type, $target, $how);
+        match ($type) {
+            Enterprise::ACTION_FOUR_EYES_OFF => $this->back(self::BACK . '#four-eyes', 'success', 'enterprise.four_eyes_off_done'),
+            default => $this->back(self::BACK . '#superadmins', 'success', 'enterprise.superadmin_removed', ['name' => $target !== null ? Enterprise::label($target) : '']),
+        };
+    }
+
+    /** Confirms a request of another super admin (four-eyes principle). */
+    public function approveAction(int $id): void
+    {
+        $me = $this->requireSuperadmin();
+        $row = Enterprise::action($id);
+        $error = Enterprise::decideAction($me, $id, true);
+        if ($error !== null) {
+            $this->back(self::BACK . '#actions', 'error', $error);
+        }
+        if ($row !== null && $row['type'] === Enterprise::ACTION_DISABLE) {
+            $this->mailAll('disabled');
+            $this->back(self::BACK, 'success', 'enterprise.disabled_done');
+        }
+        if ($row !== null) {
+            $requester = $row['requested_by'] !== null ? Users::find((int) $row['requested_by']) : null;
+            $target = $row['target_id'] !== null ? Users::find((int) $row['target_id']) : null;
+            if ($requester !== null) {
+                $this->mailActionDone($requester, (string) $row['type'], $target, 'confirmed', $me);
+            }
+        }
+        $this->back(self::BACK . '#actions', 'success', 'enterprise.action_confirmed');
+    }
+
+    public function rejectAction(int $id): void
+    {
+        $error = Enterprise::decideAction($this->requireSuperadmin(), $id, false);
+        $error === null
+            ? $this->back(self::BACK . '#actions', 'success', 'enterprise.action_rejected')
+            : $this->back(self::BACK . '#actions', 'error', $error);
     }
 
     public function recover(): void
@@ -142,20 +224,38 @@ final class EnterpriseController extends Controller
     {
         $me = $this->requireSuperadmin();
         $target = Users::find($id) ?? ErrorController::show(404);
-        $error = Enterprise::removeSuperadmin($me, $target);
-        $error === null
-            ? $this->back(self::BACK, 'success', 'enterprise.superadmin_removed', ['name' => Enterprise::label($target)])
-            : $this->back(self::BACK, 'error', $error);
+        // Giving up the own role needs no confirmation (only a remaining key holder).
+        if ((int) $target['id'] === (int) $me['id']) {
+            $error = Enterprise::removeSuperadmin($me, $target);
+            if ($error !== null) {
+                $this->back(self::BACK . '#superadmins', 'error', $error);
+            }
+            $this->mailActionDone($me, Enterprise::ACTION_REMOVE, $target, 'self');
+            $this->back('/admin/users', 'success', 'enterprise.stepped_down');
+        }
+        $error = Enterprise::removeBlocker($me, $target);
+        if ($error !== null) {
+            $this->back(self::BACK . '#superadmins', 'error', $error);
+        }
+        $this->protectedAction($me, Enterprise::ACTION_REMOVE, $target, '#superadmins');
     }
 
     public function fourEyes(): void
     {
         $me = $this->requireSuperadmin();
         $on = Request::postBool('on');
-        $error = Enterprise::setFourEyes($me, $on);
-        $error === null
-            ? $this->back(self::BACK . '#four-eyes', 'success', $on ? 'enterprise.four_eyes_on_done' : 'enterprise.four_eyes_off_done')
-            : $this->back(self::BACK . '#four-eyes', 'error', $error);
+        if ($on) {
+            $error = Enterprise::setFourEyes($me, true);
+            if ($error !== null) {
+                $this->back(self::BACK . '#four-eyes', 'error', $error);
+            }
+            $this->mailActionDone($me, 'four_eyes_on', null, 'direct');
+            $this->back(self::BACK . '#four-eyes', 'success', 'enterprise.four_eyes_on_done');
+        }
+        if (!Enterprise::fourEyes()) {
+            $this->back(self::BACK . '#four-eyes', 'success', 'enterprise.four_eyes_off_done');
+        }
+        $this->protectedAction($me, Enterprise::ACTION_FOUR_EYES_OFF, null, '#four-eyes');
     }
 
     /** Asks to open a user's history (with a reason). */
@@ -275,6 +375,60 @@ final class EnterpriseController extends Controller
             $t = static fn (string $key, array $params = []): string => Lang::t('mail.enterprise.' . $what . '_' . $key, $params, $lang);
             Mailer::send((string) $user['email'], $t('subject'), [$t('intro'), $t('details'), $t('more')], [
                 'button' => [$t('button'), Url::to('/account', [], true) . '#enterprise'],
+            ]);
+        }
+    }
+
+    /**
+     * Asks the other super admins to confirm a protected action.
+     *
+     * @param array<string, mixed> $me
+     * @param array<string, mixed> $row the request
+     */
+    private function mailActionRequest(array $me, array $row): void
+    {
+        foreach (Enterprise::superadmins() as $admin) {
+            if ((int) $admin['id'] === (int) $me['id'] || $admin['status'] !== Users::STATUS_ACTIVE) {
+                continue;
+            }
+            $lang = (string) $admin['lang'];
+            Mailer::send((string) $admin['email'], Lang::t('mail.enterprise.action_subject', [], $lang), [
+                Lang::t('mail.enterprise.action_intro', [
+                    'name'   => Enterprise::label($me),
+                    'action' => Lang::t('enterprise.action_' . ($row['type'] ?? ''), ['name' => $row['target_label'] ?? ''], $lang),
+                ], $lang),
+                Lang::t('mail.enterprise.action_more', ['hours' => Enterprise::ACTION_HOURS], $lang),
+            ], ['button' => [Lang::t('mail.enterprise.action_button', [], $lang), Url::to('/admin/enterprise', [], true) . '#actions']]);
+        }
+    }
+
+    /**
+     * Tells the other super admins that a protected action was carried out
+     * ($how: direct, recovery, confirmed, self).
+     *
+     * @param array<string, mixed> $actor
+     * @param array<string, mixed>|null $target
+     * @param array<string, mixed>|null $confirmer
+     */
+    private function mailActionDone(array $actor, string $type, ?array $target, string $how, ?array $confirmer = null): void
+    {
+        foreach (Enterprise::superadmins() as $admin) {
+            if ((int) $admin['id'] === (int) $actor['id'] || ($confirmer !== null && (int) $admin['id'] === (int) $confirmer['id'])
+                || $admin['status'] !== Users::STATUS_ACTIVE) {
+                continue;
+            }
+            $lang = (string) $admin['lang'];
+            $paragraphs = [Lang::t('mail.enterprise.done_intro', [
+                'name'   => Enterprise::label($actor),
+                'action' => Lang::t('enterprise.action_' . $type, ['name' => $target !== null ? Enterprise::label($target) : ''], $lang),
+            ], $lang)];
+            $paragraphs[] = match ($how) {
+                'recovery'  => Lang::t('mail.enterprise.done_recovery', [], $lang),
+                'confirmed' => Lang::t('mail.enterprise.done_confirmed', ['name' => $confirmer !== null ? Enterprise::label($confirmer) : ''], $lang),
+                default     => Lang::t('mail.enterprise.done_more', [], $lang),
+            };
+            Mailer::send((string) $admin['email'], Lang::t('mail.enterprise.done_subject', [], $lang), $paragraphs, [
+                'button' => [Lang::t('mail.enterprise.action_button', [], $lang), Url::to('/admin/enterprise', [], true) . '#events'],
             ]);
         }
     }

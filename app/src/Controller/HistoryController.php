@@ -172,6 +172,9 @@ final class HistoryController extends Controller
             }
             $clean[] = $password;
         }
+        if (History::webCountSince((int) $user['id'], 86400) + count($clean) > History::WEB_DAY_LIMIT) {
+            Response::json(['error' => 'limit'], 429);
+        }
         $id = History::add($user, 'web', $clean);
         Response::json(['ok' => true, 'batch' => $id]);
     }

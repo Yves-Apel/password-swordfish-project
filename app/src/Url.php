@@ -81,6 +81,15 @@ final class Url
     /** Link to a file in public/assets, with the version for cache busting. */
     public static function asset(string $path): string
     {
-        return self::basePath() . '/assets/' . ltrim($path, '/') . '?v=' . PSP_VERSION;
+        return self::basePath() . '/assets/' . ltrim($path, '/') . '?v=' . self::versionToken();
+    }
+
+    /**
+     * Changes with every version, but does not show the version number to
+     * visitors of public pages (it is a keyed hash of it).
+     */
+    public static function versionToken(): string
+    {
+        return substr(hash('sha256', PSP_VERSION . '|' . (string) Config::get('app.secret', '')), 0, 12);
     }
 }

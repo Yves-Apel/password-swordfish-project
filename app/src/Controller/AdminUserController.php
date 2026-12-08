@@ -160,6 +160,9 @@ final class AdminUserController extends Controller
         if ($target['status'] !== Users::STATUS_LOCKED) {
             $this->back('/admin/users', 'error', 'admin.users.error_not_locked');
         }
+        if (!self::mayManageSuperadmin($this->user(), $target)) {
+            $this->back('/admin/users', 'error', 'admin.users.error_superadmin_unlock');
+        }
         Users::unlock($id);
         AdminLog::add($this->user(), 'user_unlocked', $target);
         if (Enterprise::enabled()) {
@@ -174,6 +177,9 @@ final class AdminUserController extends Controller
         $target = Users::find($id) ?? ErrorController::show(404);
         if ($target['status'] !== Users::STATUS_ACTIVE || $id === Auth::id()) {
             $this->back('/admin/users', 'error', 'admin.users.error_not_active');
+        }
+        if (!self::mayManageSuperadmin($this->user(), $target)) {
+            $this->back('/admin/users', 'error', 'admin.users.error_superadmin_pw_change');
         }
         $on = Request::post('required') !== '0';
         Users::requirePasswordChange($id, $on);
@@ -214,6 +220,19 @@ final class AdminUserController extends Controller
         }
         Users::delete($id);
         $this->back('/admin/users', 'success', 'admin.users.deleted', ['email' => $target['email']]);
+    }
+
+    /**
+     * Unlocking a super admin or asking them for a new password is up to
+     * super admins (a super admin locked by another one stays locked until
+     * a super admin decides otherwise; same rule as for locking).
+     *
+     * @param array<string, mixed> $viewer
+     * @param array<string, mixed> $target
+     */
+    public static function mayManageSuperadmin(array $viewer, array $target): bool
+    {
+        return $target['role'] !== Users::ROLE_SUPERADMIN || $viewer['role'] === Users::ROLE_SUPERADMIN;
     }
 
     private static function isLastAdmin(array $target): bool
@@ -268,6 +287,11 @@ final class AdminUserController extends Controller
         $viewerIsSuper = $viewer['role'] === Users::ROLE_SUPERADMIN;
         if ($target['role'] === Users::ROLE_SUPERADMIN && (!$viewerIsSuper || count(Enterprise::superadmins()) <= 1)) {
             return 'admin.users.error_superadmin_delete';
+        }
+        // With the four-eyes principle, a super admin leaves through the
+        // enterprise page ("remove", confirmed by a second super admin).
+        if ($target['role'] === Users::ROLE_SUPERADMIN && Enterprise::fourEyes()) {
+            return 'admin.users.error_superadmin_delete_four_eyes';
         }
         if (Enterprise::enabled() && !$viewerIsSuper) {
             return 'admin.users.error_enterprise_delete';

@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace Psp\Mail;
 
+use Psp\MailConfig;
 use Psp\Settings;
 
 /**
@@ -23,8 +24,7 @@ final class SystemMailbox
 
     public static function configured(): bool
     {
-        return Settings::get('imap_host') !== '' && Settings::get('imap_user') !== ''
-            && Settings::get('imap_pass') !== '';
+        return MailConfig::imapConfigured();
     }
 
     /** True when mail commands are switched on and the mailbox is set up. */
@@ -36,8 +36,8 @@ final class SystemMailbox
     /** The address users send their commands to. */
     public static function address(): string
     {
-        $address = Settings::get('mail_command_address');
-        return $address !== '' ? $address : Settings::get('imap_user');
+        $imap = MailConfig::imap();
+        return $imap['address'] !== '' ? $imap['address'] : $imap['user'];
     }
 
     /**
@@ -49,13 +49,10 @@ final class SystemMailbox
     public static function open(): array
     {
         $mailbox = self::$factory !== null ? (self::$factory)() : new ImapClient(30);
-        $mailbox->connect(
-            Settings::get('imap_host'),
-            Settings::int('imap_port'),
-            Settings::get('imap_encryption') === 'tls' ? 'tls' : 'ssl',
-        );
-        $mailbox->login(Settings::get('imap_user'), Settings::secret('imap_pass'));
-        $info = $mailbox->select(Settings::get('imap_folder') !== '' ? Settings::get('imap_folder') : 'INBOX');
+        $imap = MailConfig::imap();
+        $mailbox->connect($imap['host'], $imap['port'], $imap['encryption']);
+        $mailbox->login($imap['user'], $imap['pass']);
+        $info = $mailbox->select($imap['folder']);
         return [$mailbox, $info];
     }
 }

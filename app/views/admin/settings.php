@@ -9,6 +9,10 @@
  * @var string $cronUser
  * @var string $cronPass  '' = unknown (hash only, older installation)
  * @var array<string, mixed>|null $mailRun  summary of the last mail command run
+ * @var array<string, mixed> $smtp  outgoing mail server from config.php ('pass' = whether one is set)
+ * @var array<string, mixed> $imap  system mailbox from config.php ('pass' = whether one is set)
+ * @var bool $mailLegacy  values still come from the settings table (before 1.2.0)
+ * @var string $mailBlock  section to paste into config.php while $mailLegacy
  *
  * @copyright 2026 Yves Apel
  * @license   AGPL-3.0-or-later, see LICENSE; additional terms
@@ -28,14 +32,9 @@ use Psp\Repository\Pages;
 use Psp\Settings;
 use Psp\View;
 
-$mailValues = [
-    'smtp_host'       => Settings::get('smtp_host'),
-    'smtp_port'       => Settings::get('smtp_port'),
-    'smtp_encryption' => Settings::get('smtp_encryption'),
-    'smtp_user'       => Settings::get('smtp_user'),
-    'smtp_from'       => Settings::get('smtp_from'),
-    'smtp_from_name'  => Settings::get('smtp_from_name'),
-];
+$encLabels = ['starttls' => 'mailcfg.enc_starttls', 'ssl' => 'mailcfg.enc_ssl', 'none' => 'mailcfg.enc_none'];
+$imapEncLabels = ['ssl' => 'admin.mailbox.enc_ssl', 'tls' => 'admin.mailbox.enc_tls'];
+$dash = static fn (string $value): string => $value !== '' ? View::e($value) : '<span class="muted">–</span>';
 ?>
 <div class="page-head"><h1><?= View::t('admin.settings.title') ?></h1></div>
 
@@ -55,7 +54,8 @@ $mailValues = [
             </div>
             <div class="field">
                 <label for="s-retention"><?= View::t('admin.settings.retention') ?></label>
-                <select id="s-retention" name="retention_days">
+                <?php $mayRetention = \Psp\Security\Retention::mayChange($user); ?>
+                <select id="s-retention" name="retention_days"<?= $mayRetention ? '' : ' disabled' ?>>
                     <?php foreach ($retentions as $days): ?>
                         <option value="<?= $days ?>"<?= Settings::int('retention_days') === $days ? ' selected' : '' ?>>
                             <?= $days === 0 ? View::t('admin.settings.retention_never') : View::t('admin.settings.retention_days', ['days' => $days]) ?>
@@ -63,6 +63,10 @@ $mailValues = [
                     <?php endforeach; ?>
                 </select>
                 <p class="hint"><?= View::t('admin.settings.retention_hint') ?></p>
+                <?php if (Settings::get('retention_pending') !== ''): ?>
+                    <p class="hint warning-text"><?= View::icon('warning') ?><?= View::tHtml('admin.settings.retention_waiting', ['days' => Settings::int('retention_pending')], ['date' => View::date(Settings::get('retention_pending_at'))]) ?></p>
+                <?php endif; ?>
+                <?php if (!$mayRetention): ?><p class="hint"><?= View::t('admin.settings.retention_super_only') ?></p><?php endif; ?>
             </div>
         </div>
         <label class="switch">
@@ -80,9 +84,25 @@ $mailValues = [
 <div class="card">
     <div class="card-title"><?= View::icon('mail') ?><h2><?= View::t('admin.settings.mail') ?></h2></div>
     <p class="small muted"><?= View::t('admin.settings.mail_intro') ?></p>
-    <form method="post" action="<?= View::url('/admin/settings/mail') ?>">
+    <?php if ($mailLegacy): ?>
+        <div class="alert alert-warning"><?= View::icon('warning') ?><p><?= View::t('mailcfg.legacy') ?></p></div>
+        <textarea class="pw-textarea mono" readonly id="mail-block" rows="12"><?= View::e($mailBlock) ?></textarea>
+        <div class="row"><button type="button" class="btn btn-text" data-copy-target="#mail-block"><?= View::icon('content_copy') ?><?= View::t('common.copy') ?></button></div>
+    <?php elseif ($smtp['host'] === ''): ?>
+        <div class="alert alert-warning"><?= View::icon('warning') ?><p><?= View::t('mailcfg.smtp_missing') ?></p></div>
+    <?php endif; ?>
+    <dl class="audit-facts">
+        <dt><?= View::t('mailcfg.host') ?></dt><dd><?= $dash((string) $smtp['host']) ?><?= $smtp['host'] !== '' ? ':' . (int) $smtp['port'] : '' ?></dd>
+        <dt><?= View::t('mailcfg.encryption') ?></dt><dd><?= View::t($encLabels[$smtp['encryption']] ?? 'mailcfg.enc_starttls') ?></dd>
+        <dt><?= View::t('mailcfg.user') ?></dt><dd><?= $dash((string) $smtp['user']) ?></dd>
+        <dt><?= View::t('mailcfg.pass') ?></dt><dd><?= View::t($smtp['pass'] ? 'mailcfg.pass_set' : 'mailcfg.pass_not_set') ?></dd>
+        <dt><?= View::t('mailcfg.from') ?></dt><dd><?= $dash((string) $smtp['from']) ?></dd>
+    </dl>
+    <p class="hint"><?= View::t('mailcfg.where') ?></p>
+    <form method="post" action="<?= View::url('/admin/settings/mail') ?>" class="card-section">
         <?= Csrf::field() ?>
-        <?= View::render('partials/smtp-fields', ['values' => $mailValues, 'passwordHint' => 'admin.settings.pass_unchanged']) ?>
+        <div class="field"><label for="smtp_from_name"><?= View::t('mailcfg.from_name') ?></label>
+            <input type="text" id="smtp_from_name" name="smtp_from_name" maxlength="100" value="<?= View::e(Settings::get('smtp_from_name')) ?>"></div>
         <button type="submit" class="btn"><?= View::t('common.save') ?></button>
     </form>
     <form method="post" action="<?= View::url('/admin/settings/mail/test') ?>" class="card-section test-row" id="mail-test" data-once>
@@ -104,31 +124,17 @@ $mailValues = [
     </div>
     <p class="small"><?= View::t('admin.mailbox.intro') ?></p>
     <div class="alert alert-warning"><?= View::icon('warning') ?><p><?= View::t('admin.mailbox.own_mailbox') ?></p></div>
-    <form method="post" action="<?= View::url('/admin/settings/mailbox') ?>">
+    <dl class="audit-facts">
+        <dt><?= View::t('admin.mailbox.address') ?></dt><dd><?= $dash(SystemMailbox::address()) ?></dd>
+        <dt><?= View::t('admin.mailbox.host') ?></dt><dd><?= $dash((string) $imap['host']) ?><?= $imap['host'] !== '' ? ':' . (int) $imap['port'] : '' ?></dd>
+        <dt><?= View::t('mailcfg.encryption') ?></dt><dd><?= View::t($imapEncLabels[$imap['encryption']] ?? 'admin.mailbox.enc_ssl') ?></dd>
+        <dt><?= View::t('admin.mailbox.folder') ?></dt><dd><?= View::e((string) $imap['folder']) ?></dd>
+        <dt><?= View::t('mailcfg.user') ?></dt><dd><?= $dash((string) $imap['user']) ?></dd>
+        <dt><?= View::t('mailcfg.pass') ?></dt><dd><?= View::t($imap['pass'] ? 'mailcfg.pass_set' : 'mailcfg.pass_not_set') ?></dd>
+    </dl>
+    <p class="hint"><?= View::t('mailcfg.where_imap') ?></p>
+    <form method="post" action="<?= View::url('/admin/settings/mailbox') ?>" class="card-section">
         <?= Csrf::field() ?>
-        <div class="field">
-            <label for="mail_command_address"><?= View::t('admin.mailbox.address') ?></label>
-            <input type="email" id="mail_command_address" name="mail_command_address" value="<?= View::e(Settings::get('mail_command_address')) ?>" placeholder="pw@example.com">
-            <p class="hint"><?= View::t('admin.mailbox.address_hint') ?></p>
-        </div>
-        <div class="grid grid-2">
-            <div class="field"><label for="imap_host"><?= View::t('admin.mailbox.host') ?></label>
-                <input type="text" id="imap_host" name="imap_host" value="<?= View::e(Settings::get('imap_host')) ?>" placeholder="imap.example.com"></div>
-            <div class="field"><label for="imap_port"><?= View::t('mailcfg.port') ?></label>
-                <input type="number" id="imap_port" name="imap_port" min="1" max="65535" value="<?= View::e(Settings::get('imap_port')) ?>"></div>
-            <div class="field"><label for="imap_encryption"><?= View::t('mailcfg.encryption') ?></label>
-                <select id="imap_encryption" name="imap_encryption">
-                    <option value="ssl"<?= Settings::get('imap_encryption') !== 'tls' ? ' selected' : '' ?>><?= View::t('admin.mailbox.enc_ssl') ?></option>
-                    <option value="tls"<?= Settings::get('imap_encryption') === 'tls' ? ' selected' : '' ?>><?= View::t('admin.mailbox.enc_tls') ?></option>
-                </select></div>
-            <div class="field"><label for="imap_folder"><?= View::t('admin.mailbox.folder') ?></label>
-                <input type="text" id="imap_folder" name="imap_folder" value="<?= View::e(Settings::get('imap_folder')) ?>"></div>
-            <div class="field"><label for="imap_user"><?= View::t('mailcfg.user') ?></label>
-                <input type="text" id="imap_user" name="imap_user" value="<?= View::e(Settings::get('imap_user')) ?>" autocomplete="off"></div>
-            <div class="field"><label for="imap_pass"><?= View::t('mailcfg.pass') ?></label>
-                <input type="password" id="imap_pass" name="imap_pass" autocomplete="new-password">
-                <p class="hint"><?= View::t(Settings::get('imap_pass') !== '' ? 'admin.settings.pass_unchanged' : 'admin.mailbox.pass_missing') ?></p></div>
-        </div>
         <label class="switch switch-box">
             <span><strong><?= View::t('admin.mailbox.enabled') ?></strong><br><span class="small muted"><?= View::t('admin.mailbox.enabled_hint') ?></span></span>
             <input type="checkbox" name="mail_commands" value="1"<?= Settings::bool('mail_commands') ? ' checked' : '' ?>>

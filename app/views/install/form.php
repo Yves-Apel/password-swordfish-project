@@ -8,6 +8,7 @@
  * @var list<string> $errors
  * @var array{ok: bool, checks: list<array{label: string, ok: bool, detail: string}>} $requirements
  * @var array<string, string> $languages
+ * @var string $codeFile  where the installation code is (relative path)
  *
  * @copyright 2026 Yves Apel
  * @license   AGPL-3.0-or-later, see LICENSE; additional terms
@@ -45,6 +46,17 @@ $v = static fn (string $key): string => View::e((string) ($values[$key] ?? ''));
 </div>
 
 <form method="post" action="<?= View::publicUrl('/install') ?>" data-once>
+    <div class="card">
+        <div class="card-title"><?= View::icon('key') ?><h2><?= View::t('install.section_code') ?></h2></div>
+        <p class="small"><?= View::tHtml('install.code_intro', [], ['file' => '<code>' . View::e($codeFile) . '</code>']) ?></p>
+        <div class="field">
+            <label for="install_code"><?= View::t('install.code') ?></label>
+            <input type="text" id="install_code" name="install_code" class="mono" autocomplete="off" required
+                   placeholder="XXXX-XXXX-XXXX-XXXX" spellcheck="false">
+            <p class="hint"><?= View::t('install.code_hint') ?></p>
+        </div>
+    </div>
+
     <div class="card">
         <div class="card-title"><?= View::icon('settings') ?><h2><?= View::t('install.section_app') ?></h2></div>
         <div class="field">
@@ -121,6 +133,39 @@ $v = static fn (string $key): string => View::e((string) ($values[$key] ?? ''));
             <input type="checkbox" name="send_test" value="1"<?= !empty($values['send_test']) ? ' checked' : '' ?>>
             <span><?= View::t('install.send_test') ?></span>
         </label>
+        <p class="hint"><?= View::t('install.mail_config_hint') ?></p>
+    </div>
+
+    <div class="card">
+        <div class="card-title"><?= View::icon('mail') ?><h2><?= View::t('install.section_imap') ?></h2></div>
+        <p class="small muted"><?= View::t('install.imap_intro') ?></p>
+        <details<?= ($values['imap_host'] ?? '') !== '' ? ' open' : '' ?>>
+            <summary class="btn btn-outline"><?= View::t('install.imap_open') ?></summary>
+            <div class="alert alert-warning"><?= View::icon('warning') ?><p><?= View::t('admin.mailbox.own_mailbox') ?></p></div>
+            <div class="grid grid-2">
+                <div class="field"><label for="imap_host"><?= View::t('admin.mailbox.host') ?></label>
+                    <input type="text" id="imap_host" name="imap_host" value="<?= $v('imap_host') ?>" placeholder="imap.example.com"></div>
+                <div class="field"><label for="imap_port"><?= View::t('mailcfg.port') ?></label>
+                    <input type="number" id="imap_port" name="imap_port" min="1" max="65535" value="<?= $v('imap_port') ?>"></div>
+                <div class="field"><label for="imap_encryption"><?= View::t('mailcfg.encryption') ?></label>
+                    <select id="imap_encryption" name="imap_encryption">
+                        <option value="ssl"<?= ($values['imap_encryption'] ?? '') !== 'tls' ? ' selected' : '' ?>><?= View::t('admin.mailbox.enc_ssl') ?></option>
+                        <option value="tls"<?= ($values['imap_encryption'] ?? '') === 'tls' ? ' selected' : '' ?>><?= View::t('admin.mailbox.enc_tls') ?></option>
+                    </select></div>
+                <div class="field"><label for="imap_folder"><?= View::t('admin.mailbox.folder') ?></label>
+                    <input type="text" id="imap_folder" name="imap_folder" value="<?= $v('imap_folder') ?>"></div>
+                <div class="field"><label for="imap_user"><?= View::t('mailcfg.user') ?></label>
+                    <input type="text" id="imap_user" name="imap_user" value="<?= $v('imap_user') ?>" autocomplete="off"></div>
+                <div class="field"><label for="imap_pass"><?= View::t('mailcfg.pass') ?></label>
+                    <input type="password" id="imap_pass" name="imap_pass" autocomplete="new-password"></div>
+            </div>
+            <div class="field">
+                <label for="imap_address"><?= View::t('admin.mailbox.address') ?></label>
+                <input type="email" id="imap_address" name="imap_address" value="<?= $v('imap_address') ?>" placeholder="pw@example.com">
+                <p class="hint"><?= View::t('admin.mailbox.address_hint') ?></p>
+            </div>
+            <p class="hint"><?= View::t('install.imap_later') ?></p>
+        </details>
     </div>
 
     <div class="card">

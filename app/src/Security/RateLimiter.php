@@ -40,17 +40,40 @@ final class RateLimiter
         ]);
     }
 
+    /**
+     * Makes requests for the same scope wait for each other until the end
+     * of the request (database lock, released when the connection closes),
+     * so that checking and counting cannot be raced.
+     */
+    public static function lock(string $scope, int $timeout = 10): void
+    {
+        $db = Database::get();
+        $name = $db->prefix() . 'rl_' . substr(Crypto::hmac('rl:' . $scope), 0, 40);
+        try {
+            $db->value('SELECT GET_LOCK(?, ?)', [$name, $timeout]);
+        } catch (\PDOException) {
+            // Without the lock the limit still works, only less strictly.
+        }
+    }
+
     public static function clear(string $scope): void
     {
         Database::get()->run('DELETE FROM {attempts} WHERE scope_hash = ?', [Crypto::hmac('rl:' . $scope)]);
     }
 
-    /** Deletes entries older than one day (called by the cron job). */
+    /**
+     * The longest window of any limit. Entries are kept only that long:
+     * with the server key, the check value of an IP address could be
+     * worked back (there are few IPv4 addresses), so they go soon.
+     */
+    public const KEEP_SECONDS = 3600;
+
+    /** Deletes entries older than KEEP_SECONDS (called by the cron job). */
     public static function purge(): int
     {
         return Database::get()->run(
             'DELETE FROM {attempts} WHERE created_at < ?',
-            [gmdate('Y-m-d H:i:s', time() - 86400)],
+            [gmdate('Y-m-d H:i:s', time() - self::KEEP_SECONDS)],
         )->rowCount();
     }
 }

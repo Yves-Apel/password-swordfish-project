@@ -45,10 +45,14 @@
 
   function render(data) {
     current = data.passwords;
-    els.title.textContent = data.name;
     // Only the bookmark's own name, so a browser bookmark saved from this
-    // page is named like the bookmark (see CLAUDE.md, rule 10).
-    document.title = data.name;
+    // page is named like the bookmark (see CLAUDE.md, rule 10). A bookmark
+    // from before 0.8.1 renamed before its page was opened has no title
+    // yet: the page keeps its general heading then.
+    if (data.name) {
+      els.title.textContent = data.name;
+      document.title = data.name;
+    }
     els.list.textContent = '';
     current.forEach(function (pw, i) {
       var li = document.createElement('li');

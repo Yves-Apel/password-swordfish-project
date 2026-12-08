@@ -134,7 +134,7 @@ final class View
      */
     public static function inlineResult(string $target): string
     {
-        $result = Session::get(self::INLINE_RESULT);
+        $result = Session::getSealed(self::INLINE_RESULT);
         if (!is_array($result) || ($result['target'] ?? '') !== $target) {
             return '';
         }

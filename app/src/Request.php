@@ -128,6 +128,23 @@ final class Request
     }
 
     /**
+     * The client address for rate limits: an IPv4 address as it is, an
+     * IPv6 address as its /64 network. One IPv6 connection usually gets a
+     * whole /64, so counting single addresses would not limit anything.
+     */
+    public static function ipScope(): string
+    {
+        $ip = self::ip();
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            $packed = inet_pton($ip);
+            if ($packed !== false && strlen($packed) === 16) {
+                return bin2hex(substr($packed, 0, 8)) . '::/64';
+            }
+        }
+        return $ip;
+    }
+
+    /**
      * Checks that a state-changing request was sent by a page of this
      * installation. Uses the Origin header, falling back to Sec-Fetch-Site.
      * This protects forms that must work without a cookie (login, password

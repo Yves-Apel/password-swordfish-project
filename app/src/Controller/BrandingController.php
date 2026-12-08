@@ -167,6 +167,7 @@ final class BrandingController extends Controller
         if ($ext === null) {
             return false;
         }
+        $data = self::reencode($data, $ext);
         $dir = Branding::uploadDir();
         if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
             return false;
@@ -194,6 +195,36 @@ final class BrandingController extends Controller
             return null;
         }
         return self::TYPES[$info[2]];
+    }
+
+    /**
+     * Draws the image anew with GD (when available), so that metadata such
+     * as camera data or a GPS position and anything appended to the file
+     * are not kept and not served. Without GD, or if the result is not a
+     * valid image of the same type, the checked original is kept.
+     */
+    public static function reencode(string $data, string $ext): string
+    {
+        if (!function_exists('imagecreatefromstring')) {
+            return $data;
+        }
+        $img = @imagecreatefromstring($data);
+        if ($img === false) {
+            return $data;
+        }
+        if ($ext !== 'jpg') {
+            imagealphablending($img, false);
+            imagesavealpha($img, true);
+        }
+        ob_start();
+        $ok = match ($ext) {
+            'png'   => imagepng($img, null, 9),
+            'jpg'   => imagejpeg($img, null, 90),
+            'webp'  => function_exists('imagewebp') && imagewebp($img, null, 90),
+            default => false,
+        };
+        $out = (string) ob_get_clean();
+        return $ok && $out !== '' && self::check($out) === $ext ? $out : $data;
     }
 
     private static function removeFile(string $file): void

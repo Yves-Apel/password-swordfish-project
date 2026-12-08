@@ -26,6 +26,7 @@ final class LoginEvents
     public const LOCKED = 'locked';          // correct password, account locked
     public const THROTTLED = 'throttled';    // refused by a rate limit
     public const CODE_FAILED = 'code_failed';
+    public const CODE_BLOCKED = 'code_blocked'; // too many wrong codes: code login blocked for a day
     public const PASSWORD_CHANGED = 'password_changed';
     public const PASSWORD_RESET = 'password_reset';
 
@@ -38,6 +39,15 @@ final class LoginEvents
             'type'       => $type,
             'created_at' => Users::now(),
         ]);
+    }
+
+    /** Number of events of one kind for an account since a point in time. */
+    public static function countSince(int $userId, string $type, string $since): int
+    {
+        return (int) Database::get()->value(
+            'SELECT COUNT(*) FROM {login_events} WHERE user_id = ? AND type = ? AND created_at >= ?',
+            [$userId, $type, $since],
+        );
     }
 
     /**

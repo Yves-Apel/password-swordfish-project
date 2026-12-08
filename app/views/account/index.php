@@ -67,19 +67,43 @@ $twofaOn = (int) $user['twofa_enabled'] === 1 || $require2fa;
         <?php if ($require2fa): ?>
             <p class="small muted"><?= View::t('account.2fa_required') ?></p>
         <?php else: ?>
+            <?php if ($twofaOn): ?>
+            <details>
+                <summary class="btn btn-outline"><?= View::t('account.2fa_disable') ?></summary>
+                <form method="post" action="<?= View::url('/account/2fa') ?>" class="confirm-box" data-inline>
+                    <?= Csrf::field() ?>
+                    <input type="hidden" name="enabled" value="0">
+                    <input type="email" value="<?= View::e($user['email']) ?>" autocomplete="username" hidden>
+                    <div class="field">
+                        <label for="a-2fa-pw"><?= View::t('account.current_password') ?></label>
+                        <input type="password" id="a-2fa-pw" name="current_password" autocomplete="current-password" required>
+                    </div>
+                    <button type="submit" class="btn btn-danger"><?= View::t('account.2fa_disable') ?></button>
+                </form>
+            </details>
+            <?php else: ?>
             <form method="post" action="<?= View::url('/account/2fa') ?>">
                 <?= Csrf::field() ?>
-                <input type="hidden" name="enabled" value="<?= $twofaOn ? '0' : '1' ?>">
-                <button type="submit" class="btn <?= $twofaOn ? 'btn-outline' : '' ?>"><?= View::t($twofaOn ? 'account.2fa_disable' : 'account.2fa_enable') ?></button>
+                <input type="hidden" name="enabled" value="1">
+                <button type="submit" class="btn"><?= View::t('account.2fa_enable') ?></button>
             </form>
+            <?php endif; ?>
         <?php endif; ?>
         <div class="card-section">
             <h3><?= View::t('account.codes_title') ?></h3>
             <p class="small"><?= View::t('account.codes_remaining', ['count' => $backupRemaining]) ?></p>
-            <form method="post" action="<?= View::url('/account/backup-codes') ?>">
-                <?= Csrf::field() ?>
-                <button type="submit" class="btn btn-outline"><?= View::icon('refresh') ?><?= View::t('account.codes_new') ?></button>
-            </form>
+            <details>
+                <summary class="btn btn-outline"><?= View::icon('refresh') ?><?= View::t('account.codes_new') ?></summary>
+                <form method="post" action="<?= View::url('/account/backup-codes') ?>" class="confirm-box" data-inline>
+                    <?= Csrf::field() ?>
+                    <input type="email" value="<?= View::e($user['email']) ?>" autocomplete="username" hidden>
+                    <div class="field">
+                        <label for="a-codes-pw"><?= View::t('account.current_password') ?></label>
+                        <input type="password" id="a-codes-pw" name="current_password" autocomplete="current-password" required>
+                    </div>
+                    <button type="submit" class="btn"><?= View::icon('refresh') ?><?= View::t('account.codes_new') ?></button>
+                </form>
+            </details>
         </div>
     </div>
 
@@ -127,9 +151,14 @@ $twofaOn = (int) $user['twofa_enabled'] === 1 || $require2fa;
         </form>
         <details>
             <summary class="btn btn-outline"><?= View::icon('refresh') ?><?= View::t('account.recovery_new') ?></summary>
-            <form method="post" action="<?= View::url('/account/recovery') ?>" class="confirm-box">
+            <form method="post" action="<?= View::url('/account/recovery') ?>" class="confirm-box" data-inline>
                 <?= Csrf::field() ?>
                 <p class="small"><?= View::t('account.recovery_confirm') ?></p>
+                <input type="email" value="<?= View::e($user['email']) ?>" autocomplete="username" hidden>
+                <div class="field">
+                    <label for="a-recovery-pw"><?= View::t('account.current_password') ?></label>
+                    <input type="password" id="a-recovery-pw" name="current_password" autocomplete="current-password" required>
+                </div>
                 <button type="submit" class="btn btn-danger"><?= View::t('account.recovery_new') ?></button>
             </form>
         </details>

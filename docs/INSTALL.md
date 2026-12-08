@@ -39,15 +39,27 @@ hosting control panel.
 Open the address of the installation in a browser. You are redirected to
 the installer automatically.
 
-**Run it immediately after uploading.** Until the installation is
-finished, anyone who can reach the address could complete it.
+**Installation code.** So that only the owner of the server can finish the
+installation, the installer writes a random code to the file
+`storage/install-code.txt` when it is opened for the first time. Open this
+file with your FTP program or the file manager of your hosting provider
+and copy the code into the first field. The file is deleted after the
+installation; it is never part of the download.
 
 The installer asks for:
 
+- the installation code
 - the address of the installation (with `https://`)
 - the database credentials and an optional table prefix
 - name, e-mail address and password of the first administrator
-- the SMTP account for outgoing mail (can also be set later)
+- the SMTP account for outgoing mail
+- optionally, the mailbox for passwords by e-mail (IMAP, see section 7)
+
+The mail servers are stored in `config/config.php`, not in the database.
+Administrators cannot change them in the web interface (whoever controls
+the mail server could read login codes and reset links). If you leave the
+fields empty, the file contains the `mail` section with instructions;
+fill it in later and upload the file again.
 
 When it has finished, it shows:
 
@@ -79,6 +91,13 @@ Log in with the administrator account. Unless the emergency switch is
 set, a six-digit code is sent to your e-mail address after the password.
 Under **Settings** you can send a test e-mail and adjust all options.
 
+## Changing the mail servers
+
+Open `config/config.php` (download it by FTP), change the values in the
+section `mail` → `smtp` (outgoing mail) or `mail` → `imap` (mailbox for
+passwords by e-mail), save the file and upload it again. The comments in
+the file explain every value. Then send a test e-mail under **Settings**.
+
 ## 7. Mail commands (optional)
 
 Users can get passwords by e-mail: they send `pw` (or `pw` with
@@ -88,11 +107,13 @@ answers.
 1. Create a mailbox **only for this purpose**, e.g. `pw@example.com`:
    no forwarding, no catch-all. Every mail in it is deleted after it was
    read, including mails from unknown senders.
-2. Under **Settings → Mail commands**, enter the IMAP server, port,
-   encryption (SSL/TLS on port 993 or STARTTLS on port 143), user name and
-   password of that mailbox, and the address users should write to.
-   Unencrypted IMAP connections are not supported.
-3. Click **Test connection**, then switch mail commands on.
+2. Enter the IMAP server, port, encryption (SSL/TLS on port 993 or
+   STARTTLS on port 143), user name and password of that mailbox, and the
+   address users should write to: in the installer, or later in the
+   section `mail` → `imap` of `config/config.php`. Unencrypted IMAP
+   connections are not supported.
+3. Under **Settings → Mail commands**, click **Test connection**, then
+   switch mail commands on.
 4. Answers are sent with the SMTP settings above. They are not stored in
    a "Sent" folder.
 5. Each user adds the addresses they write from under **Account →
@@ -111,6 +132,12 @@ socket. DKIM keys are looked up with PHP's DNS functions.
 2. Open the installation in the browser. Database changes are applied
    automatically on the first request.
 
+From 1.1.x to 1.2.0: the mail servers move from the database into
+`config/config.php`. This happens automatically on the first request if
+the file is writable for PHP (usually the case). Otherwise **Settings**
+shows the section to paste into the file; enter the two passwords there
+and upload the file.
+
 Never overwrite or delete `config/config.php`: it contains the master
 secret. Without it, encrypted settings can no longer be read.
 
@@ -119,7 +146,7 @@ secret. Without it, encrypted settings can no longer be read.
 - Log in with one of your emergency codes instead of the e-mail code.
 - If you have no emergency code left, set `'disable_2fa' => true` in the
   `security` section of `config/config.php`, log in, fix the mail
-  settings and set the value back to `false`.
+  settings in the `mail` section and set the value back to `false`.
 
 ## Without URL rewriting
 

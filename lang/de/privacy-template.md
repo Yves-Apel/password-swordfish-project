@@ -22,6 +22,7 @@ Die Anmeldeseite und der öffentliche Generator setzen kein Cookie. Nach einer e
 
 - **psp_session** – hält die Anmeldung aufrecht. Wird beim Schließen des Browsers gelöscht und ist spätestens nach 12 Stunden bzw. nach 2 Stunden ohne Aktivität ungültig.
 - **psp_key** – enthält einen Schlüssel, mit dem nur dein Browser die verschlüsselte Historie während der Sitzung öffnen kann. Gleiche Laufzeit wie psp_session.
+- **psp_known** – merkt sich, dass sich dieser Browser schon einmal erfolgreich angemeldet hat, damit Fremde dich mit falschen Passwörtern nicht aussperren können. Enthält nur ein Ablaufdatum und einen Prüfwert (keinen Namen, keine Adresse); auf dem Server wird dazu nichts gespeichert. Gültig 180 Tage; nach einer Passwortänderung wertlos.
 - **psp_device** – nur, wenn du für einen Bookmark die Geräte-Freigabe nutzt. Zufällige Kennung dieses Browsers (auf dem Server nur als Prüfwert), gültig etwa 400 Tage oder bis du die Freigabe entfernst.
 
 Alle Cookies sind technisch notwendig; eine Einwilligung ist dafür nicht nötig (§ 25 Abs. 2 TDDDG).

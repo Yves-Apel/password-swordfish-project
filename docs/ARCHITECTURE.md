@@ -5,7 +5,7 @@ which rules every part of the code follows. In the code, the short form
 `Psp` / `PSP` names the namespace, constants and prefixes. It is meant for anyone who
 wants to read, review or extend the code.
 
-> Status: version 1.1.0. The changes of every
+> Status: version 1.2.0. The changes of every
 > version are listed in `CHANGELOG.md`.
 
 ## Goals
@@ -74,7 +74,16 @@ Every asset is served from the installation itself.
 - Per-user encryption of the password history with libsodium sealed boxes
   (see below).
 - The start page (login and public generator) sets **no cookies**.
-  A session cookie is created only after a successful login.
+  A session cookie is created only after a successful login. Then the
+  cookie `psp_known` also marks the browser as a known device (expiry and
+  HMAC only, nothing stored on the server): for it, the attempt limit of
+  the account does not apply, so strangers cannot lock the user out.
+- Open pages do not reveal more than needed: the version number appears
+  only for signed-in users (never on the login page or the public
+  generator), asset links carry a keyed token instead of the version, and
+  "forgot password" answers in the same time whether or not the account
+  exists: the reset mail is sent after the answer
+  (`Response::afterResponse()`).
 
 ### Updates never touch local data
 
@@ -315,7 +324,8 @@ target as a manifest shortcut (held icon). `id` and `scope` are fixed to
 | Class | Purpose |
 |---|---|
 | `App` | Kernel and route table |
-| `Config`, `Settings` | File configuration and settings stored in the database |
+| `Config`, `Settings` | File configuration (incl. the mail servers) and settings stored in the database |
+| `MailConfig` | Mail servers (SMTP, IMAP) from `config/config.php`; moves the values of older installations there |
 | `Database`, `Migrator` | PDO wrapper with table prefix, additive migrations |
 | `Crypto` | All cryptography (server key, user key pairs, recovery keys) |
 | `Session`, `Auth`, `Csrf` | Sessions created only after login, current user, CSRF tokens |
@@ -324,7 +334,7 @@ target as a manifest shortcut (held icon). `id` and `scope` are fixed to
 | `Generator\*` | Password generation (`RandomGenerator`, `MemorableGenerator`, `UuidGenerator`, entry point `Passwords`), word lists (`Wordlist`), options, strength |
 | `Repository\*` | Users, tokens, emergency codes, profiles, history, bookmarks, devices, mail senders, enterprise mode, admin log, sign-in events, audit report |
 | `Branding` | Name and logos of the installation |
-| `Mail\ImapClient`, `Mail\SystemMailbox` | IMAP over an encrypted socket (no PHP IMAP extension), the system mailbox from the settings |
+| `Mail\ImapClient`, `Mail\SystemMailbox` | IMAP over an encrypted socket (no PHP IMAP extension), the system mailbox from `config/config.php` |
 | `Mail\MimeParser`, `Mail\MessageContent`, `Mail\Dkim` | Reading incoming mails and checking their DKIM signature (RSA and Ed25519) |
 | `Mail\Commands`, `Mail\CommandProcessor` | Finding and parsing the command line (shortcuts from `lang/<code>/commands.php`), answering commands from the cron job |
 | `Security\Limits` | Limits for requests without login (bookmarks, mail commands) |

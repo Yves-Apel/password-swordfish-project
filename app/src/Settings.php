@@ -23,6 +23,8 @@ final class Settings
     public const DEFAULTS = [
         'default_lang'      => 'en',
         'retention_days'    => '0',   // 0 = keep forever; 30, 180 or 365
+        'retention_pending'    => '',  // a shorter period waiting for retention_pending_at (see Retention)
+        'retention_pending_at' => '',
         'require_2fa'       => '0',
         'notes_enabled'     => '0',
         'smtp_host'         => '',

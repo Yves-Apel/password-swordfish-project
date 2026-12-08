@@ -15,6 +15,7 @@ use Psp\Config;
 use Psp\Crypto;
 use Psp\Database;
 use Psp\Lang;
+use Psp\MailConfig;
 use Psp\Mailer;
 use Psp\Migrator;
 use Psp\Repository\BackupCodes;
@@ -30,14 +31,66 @@ use Psp\View;
  * Browser-based installer. Runs only while config/config.php does not
  * exist; afterwards every request to /install goes to the login page.
  *
- * Run it right after uploading the files: until the installation is
- * finished, anyone who can reach the address could complete it.
+ * Only the owner of the server can complete it: the first visit writes a
+ * random installation code to storage/install-code.txt, which has to be
+ * copied into the form (read with FTP or the hoster's file manager). The
+ * code is never part of an update package.
  */
 final class InstallController
 {
+    /** Characters of the installation code (no 0/O, 1/I/L). */
+    private const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+    public static function codeFile(): string
+    {
+        return PSP_STORAGE . '/install-code.txt';
+    }
+
+    /**
+     * The installation code; created on the first call. Null when the
+     * storage folder is not writable (the requirements check says so).
+     */
+    public static function installCode(): ?string
+    {
+        $file = self::codeFile();
+        if (is_file($file)) {
+            $code = strtoupper(trim((string) file_get_contents($file)));
+            if (preg_match('/^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/', $code)) {
+                return $code;
+            }
+        }
+        $groups = [];
+        for ($g = 0; $g < 4; $g++) {
+            $group = '';
+            for ($i = 0; $i < 4; $i++) {
+                $group .= self::CODE_ALPHABET[random_int(0, strlen(self::CODE_ALPHABET) - 1)];
+            }
+            $groups[] = $group;
+        }
+        $code = implode('-', $groups);
+        if (@file_put_contents($file, $code . "\n", LOCK_EX) === false) {
+            return null;
+        }
+        @chmod($file, 0640);
+        return $code;
+    }
+
+    /** Compares the typed code (spaces, dashes and case do not matter). */
+    public static function codeMatches(string $input): bool
+    {
+        $file = self::codeFile();
+        if (!is_file($file)) {
+            return false;
+        }
+        $clean = static fn (string $s): string => (string) preg_replace('/[^A-Z0-9]/', '', strtoupper($s));
+        $expected = $clean((string) file_get_contents($file));
+        return strlen($expected) === 16 && hash_equals($expected, $clean($input));
+    }
+
     public function form(): void
     {
         Response::noStore();
+        self::installCode();
         $this->render([
             'values' => $this->defaults(),
             'errors' => [],
@@ -51,6 +104,13 @@ final class InstallController
             ErrorController::show(403);
         }
         $v = $this->input();
+        // The code first: without it nothing else is checked, not even the
+        // database connection (no probing of other servers by strangers).
+        if (!self::codeMatches(Request::post('install_code'))) {
+            self::installCode();
+            $this->clearSecrets($v);
+            $this->render(['values' => $v, 'errors' => [Lang::t('install.error_code')]], 403);
+        }
         $errors = $this->validate($v);
         if (self::requirements()['ok'] === false) {
             $errors[] = Lang::t('install.error_requirements');
@@ -68,8 +128,7 @@ final class InstallController
             $errors[] = Lang::t('install.error_exists');
         }
         if ($errors !== []) {
-            $v['db_pass'] = '';
-            $v['admin_password'] = $v['admin_password2'] = $v['smtp_pass'] = '';
+            $this->clearSecrets($v);
             $this->render(['values' => $v, 'errors' => $errors], 422);
         }
 
@@ -92,10 +151,24 @@ final class InstallController
             'security' => [
                 'disable_2fa' => false,
             ],
-            'mail' => [
-                'transport' => 'smtp',
-            ],
+            'mail' => MailConfig::section(['transport' => 'smtp'], [
+                'host'       => $v['smtp_host'],
+                'port'       => (int) $v['smtp_port'],
+                'encryption' => $v['smtp_encryption'],
+                'user'       => $v['smtp_user'],
+                'pass'       => $v['smtp_pass'],
+                'from'       => $v['smtp_from'],
+            ], [
+                'host'       => $v['imap_host'],
+                'port'       => (int) $v['imap_port'],
+                'encryption' => $v['imap_encryption'],
+                'user'       => $v['imap_user'],
+                'pass'       => $v['imap_pass'],
+                'folder'     => $v['imap_folder'],
+                'address'    => $v['imap_address'],
+            ]),
         ];
+        $config = Config::prepare($config);
         Config::set($config);
         Database::use($db);
 
@@ -104,12 +177,8 @@ final class InstallController
             (new Migrator($db))->migrate();
             Settings::reset();
             Settings::set('default_lang', $v['default_lang']);
-            Settings::set('smtp_host', $v['smtp_host']);
-            Settings::set('smtp_port', $v['smtp_port']);
-            Settings::set('smtp_encryption', $v['smtp_encryption']);
-            Settings::set('smtp_user', $v['smtp_user']);
-            Settings::setSecret('smtp_pass', $v['smtp_pass']);
-            Settings::set('smtp_from', $v['smtp_from']);
+            // The mail servers go to config.php (MailConfig); only the
+            // sender name is a setting of the web interface.
             Settings::set('smtp_from_name', $v['smtp_from_name'] !== '' ? $v['smtp_from_name'] : 'Password Swordfish Project');
             $cronPassword = Crypto::token(18);
             CronController::setPassword($cronPassword);
@@ -130,8 +199,7 @@ final class InstallController
             }
         } catch (\Throwable $e) {
             error_log('PSP install error: ' . $e->getMessage());
-            $v['db_pass'] = '';
-            $v['admin_password'] = $v['admin_password2'] = $v['smtp_pass'] = '';
+            $this->clearSecrets($v);
             $this->render(['values' => $v, 'errors' => [Lang::t('install.error_failed', ['message' => $e->getMessage()])]], 500);
         }
 
@@ -144,11 +212,9 @@ final class InstallController
 
         // 5. Write the configuration file last, so that a failure above
         //    leaves the installer available.
+        $written = Config::write($config);
         $source = Config::render($config);
-        $written = @file_put_contents(PSP_CONFIG_FILE, $source, LOCK_EX) !== false;
-        if ($written) {
-            @chmod(PSP_CONFIG_FILE, 0640);
-        }
+        @unlink(self::codeFile());
 
         View::page('install/done', [
             'recovery'   => $recovery,
@@ -227,6 +293,13 @@ final class InstallController
             'smtp_from'       => '',
             'smtp_from_name'  => 'Password Swordfish Project',
             'send_test'       => true,
+            'imap_host'       => '',
+            'imap_port'       => '993',
+            'imap_encryption' => 'ssl',
+            'imap_user'       => '',
+            'imap_pass'       => '',
+            'imap_folder'     => 'INBOX',
+            'imap_address'    => '',
             'enterprise'      => false, // mode of the installation, see Repository\Enterprise
         ];
     }
@@ -238,7 +311,7 @@ final class InstallController
         foreach ($this->defaults() as $key => $default) {
             if (is_bool($default)) {
                 $v[$key] = Request::postBool($key);
-            } elseif (in_array($key, ['db_pass', 'admin_password', 'admin_password2', 'smtp_pass'], true)) {
+            } elseif (in_array($key, ['db_pass', 'admin_password', 'admin_password2', 'smtp_pass', 'imap_pass'], true)) {
                 $v[$key] = Request::postRaw($key);
             } else {
                 $v[$key] = Request::post($key);
@@ -251,6 +324,13 @@ final class InstallController
         if ($v['smtp_port'] === '') {
             $v['smtp_port'] = $v['smtp_encryption'] === 'ssl' ? '465' : '587';
         }
+        if ($v['imap_encryption'] === '') {
+            $v['imap_encryption'] = 'ssl'; // the section is optional and may be sent empty
+        }
+        if ($v['imap_port'] === '') {
+            $v['imap_port'] = $v['imap_encryption'] === 'tls' ? '143' : '993';
+        }
+        $v['imap_address'] = Users::normalizeEmail($v['imap_address']);
         $v['admin_email'] = Users::normalizeEmail($v['admin_email']);
         return $v;
     }
@@ -274,7 +354,7 @@ final class InstallController
         if (!preg_match('/^[a-z0-9_]{0,20}$/', $v['db_prefix'])) {
             $errors[] = Lang::t('install.error_prefix');
         }
-        if (!ctype_digit((string) $v['db_port']) || !ctype_digit((string) $v['smtp_port'])) {
+        if (!ctype_digit((string) $v['db_port']) || !ctype_digit((string) $v['smtp_port']) || !ctype_digit((string) $v['imap_port'])) {
             $errors[] = Lang::t('install.error_port');
         }
         if (!Users::validEmail($v['admin_email'])) {
@@ -290,12 +370,25 @@ final class InstallController
         if ($v['smtp_from'] !== '' && !Users::validEmail($v['smtp_from'])) {
             $errors[] = Lang::t('install.error_from');
         }
+        if (!in_array($v['imap_encryption'], MailConfig::IMAP_ENCRYPTIONS, true)
+            || ($v['imap_address'] !== '' && !Users::validEmail($v['imap_address']))) {
+            $errors[] = Lang::t('install.error_imap');
+        }
         return $errors;
+    }
+
+    /** @param array<string, mixed> $v */
+    private function clearSecrets(array &$v): void
+    {
+        foreach (['db_pass', 'admin_password', 'admin_password2', 'smtp_pass', 'imap_pass'] as $key) {
+            $v[$key] = '';
+        }
     }
 
     private function render(array $vars, int $status = 200): never
     {
         View::page('install/form', $vars + [
+            'codeFile'     => 'storage/' . basename(self::codeFile()),
             'requirements' => self::requirements(),
             'languages'    => Lang::names(),
             'wide'         => true,

@@ -96,7 +96,9 @@ final class Session
     public static function flash(string $type, string $message): void
     {
         if (self::$active) {
-            $_SESSION['_flash'][] = ['type' => $type, 'message' => $message];
+            // Messages often name a bookmark, profile or address: sealed,
+            // so the session file on the server shows nothing (rule 12).
+            $_SESSION['_flash'][] = ['type' => $type, 'message' => self::seal($message)];
         }
     }
 
@@ -106,9 +108,80 @@ final class Session
         if (!self::$active) {
             return [];
         }
-        $messages = $_SESSION['_flash'] ?? [];
+        $messages = [];
+        foreach ($_SESSION['_flash'] ?? [] as $item) {
+            $text = self::open($item['message'] ?? '');
+            if (is_string($text)) {
+                $messages[] = ['type' => (string) ($item['type'] ?? 'info'), 'message' => $text];
+            }
+        }
         unset($_SESSION['_flash']);
         return $messages;
+    }
+
+    /**
+     * Stores a value that must not be readable in the session file (e.g. a
+     * new bookmark link with its key). It is encrypted with a key derived
+     * from the psp_key cookie, which only the browser holds. Without that
+     * cookie (before login) the value is stored as it is.
+     */
+    public static function setSealed(string $name, mixed $value): void
+    {
+        self::set($name, ['_sealed' => self::seal((string) json_encode($value))]);
+    }
+
+    /** Reads a value stored with setSealed() (null when it cannot be opened). */
+    public static function getSealed(string $name): mixed
+    {
+        $value = self::get($name);
+        if (!is_array($value) || !array_key_exists('_sealed', $value)) {
+            return $value;
+        }
+        $json = self::open($value['_sealed']);
+        return is_string($json) ? json_decode($json, true) : null;
+    }
+
+    /** @return string|array{s: string} the text, or its sealed form when a key is available */
+    private static function seal(string $text): string|array
+    {
+        $key = self::sealKey();
+        if ($key === null) {
+            return $text;
+        }
+        $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+        return ['s' => base64_encode($nonce . sodium_crypto_secretbox($text, $nonce, $key))];
+    }
+
+    private static function open(mixed $stored): ?string
+    {
+        if (is_string($stored)) {
+            return $stored;
+        }
+        if (!is_array($stored) || !is_string($stored['s'] ?? null)) {
+            return null;
+        }
+        $key = self::sealKey();
+        $raw = base64_decode($stored['s'], true);
+        if ($key === null || $raw === false || strlen($raw) <= SODIUM_CRYPTO_SECRETBOX_NONCEBYTES) {
+            return null;
+        }
+        $plain = sodium_crypto_secretbox_open(
+            substr($raw, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES),
+            substr($raw, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES),
+            $key,
+        );
+        return $plain === false ? null : $plain;
+    }
+
+    /** Encryption key for session values: derived from the psp_key cookie. */
+    private static function sealKey(): ?string
+    {
+        $cookie = Auth::cookieKey();
+        $raw = $cookie !== null ? base64_decode(strtr($cookie, '-_', '+/'), true) : false;
+        if ($raw === false || strlen($raw) !== SODIUM_CRYPTO_SECRETBOX_KEYBYTES) {
+            return null;
+        }
+        return sodium_crypto_generichash('psp-session-values', $raw, SODIUM_CRYPTO_SECRETBOX_KEYBYTES);
     }
 
     /** Ends the session and removes both cookies. */

@@ -74,6 +74,15 @@ final class Limits
         return $until;
     }
 
+    /** Number of entries of a kind for a user within the last $window seconds. */
+    public static function countSince(int $userId, string $kind, int $window): int
+    {
+        return (int) Database::get()->value(
+            'SELECT COUNT(*) FROM {usage_log} WHERE user_id = ? AND kind = ? AND created_at > ?',
+            [$userId, $kind, gmdate('Y-m-d H:i:s', time() - $window)],
+        );
+    }
+
     public static function record(int $userId, string $kind): void
     {
         Database::get()->insert('usage_log', [

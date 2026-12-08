@@ -13,14 +13,15 @@ namespace Psp\Controller;
 
 use Psp\Crypto;
 use Psp\Lang;
+use Psp\MailConfig;
 use Psp\Mail\ImapException;
 use Psp\Mail\SystemMailbox;
 use Psp\Repository\Pages;
 use Psp\Mailer;
-use Psp\Repository\Users;
 use Psp\Request;
 use Psp\Response;
 use Psp\Security\Limits;
+use Psp\Security\Retention;
 use Psp\Settings;
 use Psp\Url;
 
@@ -35,7 +36,19 @@ final class AdminSettingsController extends Controller
     {
         // The page shows the cron password: keep it out of caches.
         Response::noStore();
+        // Installations from before 1.2.0: try again to move the mail
+        // servers into config.php (migration 014 could not write it).
+        if (MailConfig::legacyInUse()) {
+            MailConfig::moveToConfig();
+        }
+        $smtp = MailConfig::smtp();
+        $imap = MailConfig::imap();
         $this->page('admin/settings', [
+            // Never the passwords, only whether one is set.
+            'smtp'       => ['pass' => $smtp['pass'] !== ''] + $smtp,
+            'imap'       => ['pass' => $imap['pass'] !== ''] + $imap,
+            'mailLegacy' => MailConfig::legacyInUse(),
+            'mailBlock'  => MailConfig::legacyInUse() ? MailConfig::pasteBlock() : '',
             'languages'  => Lang::names(),
             'retentions' => self::RETENTION_CHOICES,
             'cronUrl'    => Url::to('/cron', [], true),
@@ -63,26 +76,12 @@ final class AdminSettingsController extends Controller
         $this->backInline('/admin/settings', 'public-save', 'success', $on ? 'admin.public.saved_on' : 'admin.public.saved_off');
     }
 
-    /** Mail commands: switch and system mailbox (IMAP). */
+    /**
+     * Mail commands on or off. The system mailbox itself (IMAP) is set in
+     * config.php (see MailConfig), not here.
+     */
     public function mailbox(): void
     {
-        $port = Request::post('imap_port');
-        $address = Request::post('mail_command_address');
-        if (!ctype_digit($port) || (int) $port < 1 || (int) $port > 65535
-            || ($address !== '' && !Users::validEmail($address))) {
-            $this->backInline('/admin/settings', 'mailbox-save', 'error', 'admin.mailbox.error');
-        }
-        $encryption = Request::post('imap_encryption');
-        Settings::set('imap_host', Request::post('imap_host'));
-        Settings::set('imap_port', $port);
-        Settings::set('imap_encryption', $encryption === 'tls' ? 'tls' : 'ssl');
-        Settings::set('imap_user', Request::post('imap_user'));
-        Settings::set('imap_folder', Request::post('imap_folder') !== '' ? Request::post('imap_folder') : 'INBOX');
-        Settings::set('mail_command_address', Users::normalizeEmail($address));
-        $password = Request::postRaw('imap_pass');
-        if ($password !== '') {
-            Settings::setSecret('imap_pass', $password);
-        }
         $on = Request::postBool('mail_commands');
         if ($on && !SystemMailbox::configured()) {
             Settings::set('mail_commands', '0');
@@ -114,11 +113,22 @@ final class AdminSettingsController extends Controller
     public function save(): void
     {
         $lang = Request::post('default_lang');
-        $retention = (int) Request::post('retention_days');
         Settings::set('default_lang', in_array($lang, Lang::available(), true) ? $lang : Lang::FALLBACK);
-        Settings::set('retention_days', (string) (in_array($retention, self::RETENTION_CHOICES, true) ? $retention : 0));
         Settings::set('require_2fa', Request::postBool('require_2fa') ? '1' : '0');
         Settings::set('notes_enabled', Request::postBool('notes_enabled') ? '1' : '0');
+        // Retention: only super admins in enterprise mode; a shorter period waits (Security\Retention).
+        $result = 'unchanged';
+        if (Request::post('retention_days') !== '' && Retention::mayChange($this->user())) {
+            $retention = (int) Request::post('retention_days');
+            $result = Retention::change($this->user(), in_array($retention, self::RETENTION_CHOICES, true) ? $retention : 0);
+        }
+        if ($result === 'pending') {
+            $at = new \DateTimeImmutable(Settings::get('retention_pending_at'), new \DateTimeZone('UTC'));
+            $this->back('/admin/settings', 'warning', 'admin.settings.retention_pending', [
+                'days' => Settings::int('retention_pending'),
+                'date' => $at->format(Lang::current() === 'de' ? 'd.m.Y H:i' : 'Y-m-d H:i') . ' UTC',
+            ]);
+        }
         $this->back('/admin/settings', 'success', 'admin.settings.saved');
     }
 
@@ -153,24 +163,14 @@ final class AdminSettingsController extends Controller
         $this->back('/admin/settings#limits', 'success', 'admin.settings.limits_saved');
     }
 
+    /**
+     * The sender name of outgoing mails. Server, user, password and sender
+     * address are set in config.php (see MailConfig), not here.
+     */
     public function mail(): void
     {
-        $from = Request::post('smtp_from');
-        $encryption = Request::post('smtp_encryption');
-        $port = Request::post('smtp_port');
-        if (($from !== '' && !Users::validEmail($from)) || !ctype_digit($port)) {
-            $this->back('/admin/settings', 'error', 'admin.settings.error_mail');
-        }
-        Settings::set('smtp_host', Request::post('smtp_host'));
-        Settings::set('smtp_port', $port);
-        Settings::set('smtp_encryption', in_array($encryption, ['starttls', 'ssl', 'none'], true) ? $encryption : 'starttls');
-        Settings::set('smtp_user', Request::post('smtp_user'));
-        Settings::set('smtp_from', $from);
-        Settings::set('smtp_from_name', Request::post('smtp_from_name'));
-        $password = Request::postRaw('smtp_pass');
-        if ($password !== '') {
-            Settings::setSecret('smtp_pass', $password);
-        }
+        $name = trim(mb_substr(Request::post('smtp_from_name'), 0, 100));
+        Settings::set('smtp_from_name', $name !== '' ? $name : 'Password Swordfish Project');
         $this->back('/admin/settings', 'success', 'admin.settings.mail_saved');
     }
 

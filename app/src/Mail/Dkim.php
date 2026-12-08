@@ -27,6 +27,9 @@ final class Dkim
     /** Replaceable for tests: current time */
     public static ?int $now = null;
 
+    /** Smallest RSA key accepted (RFC 8301). */
+    public const MIN_RSA_BITS = 1024;
+
     /**
      * Verifies all DKIM signatures of a message.
      * @return list<array{domain:string, selector:string, result:string, reason:string}>
@@ -203,6 +206,12 @@ final class Dkim
         $key = self::rsaKey($k['p']);
         if (!$key) {
             return self::result($t, 'permerror', 'invalid RSA key');
+        }
+        // RFC 8301: keys shorter than 1024 bits must not be accepted (they
+        // can be factored, so signatures could be forged).
+        $bits = (int) (openssl_pkey_get_details($key)['bits'] ?? 0);
+        if ($bits < self::MIN_RSA_BITS) {
+            return self::result($t, 'permerror', 'RSA key too short');
         }
         $ok = openssl_verify($data, $sig, $key, OPENSSL_ALGO_SHA256);
         return $ok === 1 ? self::result($t, 'pass', '') : self::result($t, 'fail', 'invalid signature');

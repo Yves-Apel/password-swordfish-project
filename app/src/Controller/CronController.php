@@ -36,6 +36,7 @@ final class CronController
             header('WWW-Authenticate: Basic realm="cron"');
             Response::json(['error' => 'unauthorized'], 401);
         }
+        \Psp\Security\Retention::applyDue();
         $result = [
             'history_deleted'  => History::purge(Settings::int('retention_days')),
             'tokens_deleted'   => Tokens::purge(),

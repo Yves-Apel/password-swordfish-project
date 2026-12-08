@@ -6,7 +6,7 @@ included next to the files.
 
 | Component | Version | Licence | Location |
 |---|---|---|---|
-| [PHPMailer](https://github.com/PHPMailer/PHPMailer) | 7.4.1 | LGPL 2.1 | `vendor/phpmailer/` (only `src/Exception.php`, `src/OAuthTokenProvider.php`, `src/PHPMailer.php`, `src/SMTP.php`; unmodified) |
+| [PHPMailer](https://github.com/PHPMailer/PHPMailer) | 7.5.0 | LGPL 2.1 | `vendor/phpmailer/` (only `src/Exception.php`, `src/OAuthTokenProvider.php`, `src/PHPMailer.php`, `src/SMTP.php`; unmodified) |
 | [Roboto](https://github.com/googlefonts/roboto-classic) (via Fontsource 5.3.0) | – | SIL Open Font License 1.1 | `public/assets/fonts/roboto/` |
 | [Roboto Mono](https://github.com/googlefonts/RobotoMono) (via Fontsource 5.3.0) | – | SIL Open Font License 1.1 | `public/assets/fonts/roboto-mono/` |
 | [EFF Large Wordlist](https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases) by the Electronic Frontier Foundation | 2016 | CC BY 3.0 US (attribution) | `lang/en/words/general.txt` (dice numbers removed, words unchanged) |

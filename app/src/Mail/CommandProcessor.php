@@ -16,6 +16,7 @@ use Psp\Database;
 use Psp\Generator\Options;
 use Psp\Generator\Passwords;
 use Psp\Lang;
+use Psp\MailConfig;
 use Psp\Mailer;
 use Psp\Repository\History;
 use Psp\Repository\MailSenders;
@@ -53,6 +54,13 @@ final class CommandProcessor
 
     /** Usage log kind for "limit reached" notices (at most one per hour). */
     public const NOTICE = 'notice';
+
+    /**
+     * Answers that contain no password (info and "not understood") count
+     * too: at most REPLY_LIMIT per hour and user, further ones are dropped.
+     */
+    public const REPLY = 'reply';
+    public const REPLY_LIMIT = 5;
 
     /**
      * One run over the system mailbox. Null when mail commands are off.
@@ -106,7 +114,7 @@ final class CommandProcessor
         if (self::isAutomatic($message)) {
             return false;
         }
-        $from = MimeParser::parseAddressList($message->decodedHeader('from'))[0]['email'] ?? '';
+        $from = MimeParser::singleFromAddress($message) ?? '';
         $sender = $from !== '' ? MailSenders::findConfirmed($from) : null;
         if ($sender === null) {
             return false;
@@ -139,6 +147,12 @@ final class CommandProcessor
         // Own profile names are only stored as keyed hashes: ask the repository.
         $result = Commands::parse($line, $lang, static fn (string $text): bool => Profiles::findByCommand($userId, $text) !== null);
 
+        if (in_array($result['type'], [Commands::INFO, Commands::ERROR], true)) {
+            if (Limits::countSince($userId, self::REPLY, 3600) >= self::REPLY_LIMIT) {
+                return false;
+            }
+            Limits::record($userId, self::REPLY);
+        }
         switch ($result['type']) {
             case Commands::INFO:
                 return self::sendInfo($address, $lang, Profiles::shared(), $headers);
@@ -207,15 +221,15 @@ final class CommandProcessor
         if (trim((string) $message->header('return-path')) === '<>') {
             return true;
         }
-        $from = strtolower(MimeParser::parseAddressList($message->decodedHeader('from'))[0]['email'] ?? '');
+        $from = strtolower(MimeParser::singleFromAddress($message) ?? '');
         $local = strstr($from, '@', true) ?: $from;
         if (in_array($local, ['mailer-daemon', 'postmaster', 'noreply', 'no-reply'], true)) {
             return true;
         }
         $own = array_filter([
             strtolower(SystemMailbox::address()),
-            strtolower(Settings::get('imap_user')),
-            strtolower(Settings::get('smtp_from')),
+            strtolower(MailConfig::imap()['user']),
+            strtolower(MailConfig::smtp()['from']),
         ]);
         return in_array($from, $own, true);
     }
@@ -332,10 +346,25 @@ final class CommandProcessor
     {
         $text = ($result['reason'] ?? '') === 'no_class'
             ? Lang::t('mail.cmd.error_no_class')
-            : Lang::t('mail.cmd.error_unknown', ['tokens' => implode(', ', $result['unknown'] ?? [])]);
+            : Lang::t('mail.cmd.error_unknown', ['tokens' => self::echoTokens($result['unknown'] ?? [])]);
         return Mailer::send($address, Lang::t('mail.cmd.error_subject'), [
             $text,
             Lang::t('mail.cmd.error_info', ['info' => Lang::t('cmd.info', [], $lang)]),
         ], ['headers' => $headers]);
+    }
+
+    /**
+     * The words that were not understood, shortened: enough to see the typo,
+     * too little to carry a message of someone else in our mail.
+     *
+     * @param list<string> $tokens
+     */
+    private static function echoTokens(array $tokens): string
+    {
+        $out = [];
+        foreach (array_slice($tokens, 0, 3) as $token) {
+            $out[] = mb_strlen($token) > 20 ? mb_substr($token, 0, 20) . '…' : $token;
+        }
+        return implode(', ', $out) . (count($tokens) > 3 ? ', …' : '');
     }
 }

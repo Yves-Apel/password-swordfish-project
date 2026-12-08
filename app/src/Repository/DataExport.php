@@ -118,9 +118,15 @@ final class DataExport
             ], $senders),
             'sign_in_events' => $db->all('SELECT type, created_at FROM {login_events} WHERE user_id = ? ORDER BY id', [$userId]),
             'requests_without_sign_in' => $db->all('SELECT kind, created_at FROM {usage_log} WHERE user_id = ? ORDER BY id', [$userId]),
+            // Exactly this account: by id, and for entries from before 1.2.0
+            // (without id) by the address as the whole label or at its end
+            // in brackets – "anna@…" must not find "hanna@…".
             'admin_log_about_you' => $db->all(
-                'SELECT action, actor_label, detail, created_at FROM {admin_log} WHERE target_label LIKE ? ORDER BY id',
-                ['%' . addcslashes($email, '%_\\') . '%'],
+                "SELECT action, actor_label, detail, created_at FROM {admin_log}
+                 WHERE target_user_id = ?
+                    OR (target_user_id IS NULL AND (target_label = ? OR target_label LIKE ? ESCAPE '\\\\'))
+                 ORDER BY id",
+                [$userId, $email, '% (' . addcslashes($email, '%_\\') . ')'],
             ),
             'admin_log_by_you' => $db->all('SELECT action, target_label, detail, created_at FROM {admin_log} WHERE actor_id = ? ORDER BY id', [$userId]),
             'enterprise_access_to_your_history' => $db->all(

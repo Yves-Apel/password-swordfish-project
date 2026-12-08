@@ -5,6 +5,150 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] – 2026-12-07
+
+A security release: the findings of a thorough security review of 1.1.0
+(with an independent second review) are fixed, and PHPMailer is updated.
+Two things work differently and need attention when updating: the **mail
+servers are set in `config/config.php`** (no longer in the web interface),
+and the **installer asks for a code** from a file on the server.
+
+### Security
+
+- **Mail servers only in `config/config.php`.** Until now every
+  administrator could point outgoing mail (SMTP) and the mailbox for mail
+  commands (IMAP) to a server of their own and so read login codes, reset
+  links and the passwords answered by mail – and take over any account,
+  in enterprise mode also super admins. Server, port, encryption, user,
+  password and sender address of both now live in the section `mail` of
+  `config/config.php`; only the operator of the server can change them.
+  The installer asks for them like for the database (the IMAP mailbox is
+  optional) and writes the file; left empty, the file contains the
+  section with instructions. Settings shows the values read-only (never
+  the passwords) and keeps the test buttons, the sender name and the
+  switch for mail commands (`Psp\MailConfig`, `Config::write()` writes
+  the file safely: checked copy, then replaced in one step).
+- **Attempt limits.** The limit of 8 wrong passwords per address could be
+  passed by writing the address differently (accents, full-width letters,
+  invisible characters, a trailing protected space), because the database
+  finds the account under all these spellings. Known accounts are now
+  counted by their id, unknown addresses by a loose key. IPv6 addresses
+  count per /64 network. Parallel requests for the same account wait for
+  each other, so they no longer pass the limit together.
+- **Known devices.** A browser that completed a sign-in gets the cookie
+  `psp_known` (expiry and HMAC only, nothing stored on the server; worthless
+  after a password change). For it the account limit does not apply, so
+  strangers can no longer lock a user out by typing wrong passwords.
+- **Login codes.** After 20 wrong codes within a day (since the last
+  password change) the code login is blocked for a day and the user gets
+  a warning mail: whoever typed the codes knew the password. A new
+  password ends the block.
+- **Sensitive account changes need the current password:** switching the
+  login code off, new emergency codes, a new recovery key. Wrong current
+  passwords (also when changing the password, deleting the account and
+  on the enterprise page) are limited: after five within 15 minutes the
+  session ends.
+- **Signing out always signs out**, also from an old tab whose form token
+  is outdated (before, the session silently stayed). The code step after
+  the password now checks that the account was not locked meanwhile.
+- **Enterprise mode, four-eyes principle.** A single super admin could
+  switch it off, remove the other super admins or switch the mode off.
+  With the four-eyes principle on, these actions now need the confirmation
+  of a second super admin (requests expire after 72 hours), or the company
+  recovery key when no one else can confirm. The other super admins are
+  told by mail; without four-eyes they are told afterwards. A super admin
+  may give up the role themselves. At least one super admin with a usable
+  copy of the company key always stays, and only super admins who hold a
+  key remove others or switch the mode off. A password reset without
+  recovery key removes the super admin's (now useless) copy of the company
+  key. With four-eyes, a super admin's account is not deleted directly
+  (remove the role first).
+- **Admins and super admins.** A super admin locked by another super admin
+  can only be unlocked by a super admin; only super admins ask super
+  admins for a new password.
+- **Retention.** In enterprise mode only super admins change how long
+  histories are kept. A shorter period applies only after 7 days and all
+  administrators are told by mail, so a change by mistake can be taken
+  back; a longer one applies at once.
+- **Approvals** to open a history expire when they were not used within
+  72 hours.
+- **"Forgot password"** sends the reset mail after the answer, so the
+  response time no longer tells whether an account exists for an address
+  (before: about 600 ms with a slow mail server against 5 ms). The mail is
+  not delayed. PHP-FPM and the LiteSpeed web server end the request early;
+  elsewhere the page carries its length (and Apache's compression is
+  switched off for it), so the browser does not wait for the mail.
+- **Mail commands.** A mail is trusted only with exactly one sender (one
+  `From` field with one address); a second `From` above a signed one could
+  make the parser and the DKIM check look at different senders. Encoded
+  words are decoded in display names only, never as the address. Answers
+  without passwords (info, "not understood") are limited to 5 per hour and
+  user, and unknown words are echoed shortened. A mail is parsed into at
+  most 100 parts. DKIM refuses RSA keys shorter than 1024 bits (RFC 8301).
+  With STARTTLS, data sent before the encryption started aborts the IMAP
+  connection (as PHPMailer does for SMTP since 7.4.0).
+- **Confirmation mails** for sender addresses: at most 10 per user and day,
+  and the mail starts with a fixed sentence; the name chosen by the account
+  holder comes later, labelled.
+- **Installer.** On its first visit it writes a random code to
+  `storage/install-code.txt`; the form needs it (copied by FTP or the
+  hosting file manager), so only the owner of the server can install –
+  also when `config/config.php` is missing later. Without the code the
+  installer connects to no database (no probing of other servers). The
+  file is deleted after the installation; it is never in the download.
+- **Data export:** the admin log entries "about you" match exactly (by
+  account id; older entries by the exact address), so `anna@` no longer
+  gets the entries about `hanna@`.
+- **Session files:** messages naming a bookmark, profile or address and the
+  new bookmark link with its key are encrypted with a key from the
+  `psp_key` cookie, so the session file on the server shows nothing
+  (rule 12).
+- Failed attempts (the HMAC of IP addresses) are kept for 1 hour, the
+  longest limit window, instead of a day.
+- Renaming a bookmark from before 0.8.1 whose page was never opened since
+  no longer writes the new name readable (the old readable one is removed
+  too; the page shows its general heading until a new link is created).
+- A huge page number in the history shows the last page instead of an
+  error. At most 5,000 passwords per user and day are stored from the
+  generator page. Uploaded logos are drawn anew with GD (if available), so
+  metadata such as a GPS position and appended data are dropped. The
+  header `X-Powered-By` is removed. The version number is shown only to
+  signed-in users: no longer on the login page, the public generator, the
+  About page (also without the library versions) and the other open
+  pages; asset links carry a token instead of the version.
+- PHPMailer 7.4.1 → 7.5.0 (no security fix in it; DSN parameters, DKIM
+  signing fixes, better error messages).
+
+### Changed
+
+- Settings → E-mail (outgoing) and Mail commands show the servers
+  read-only with instructions; a sender name form remains.
+- Privacy policy template: new cookie `psp_known`. **Existing
+  installations:** add it to your privacy policy page (Settings → Pages).
+- `config/config.example.php`, `docs/INSTALL.md`, README, `docs/ARCHITECTURE.md`
+  describe the mail section, the installation code and the update.
+- README screenshots renewed with 1.2.0 (they still showed 1.0.0, e.g.
+  without UUIDs); invented demo data as before.
+- Tests: run.php 156 / 353 with database, parity 26, smoke 57.
+
+### Database
+
+- Migration 014 moves the mail servers of an older installation from the
+  settings table into `config/config.php` (if PHP may write the file; it
+  is rewritten with comments, other values unchanged). Otherwise the old
+  values keep working read-only and Settings shows the section to paste
+  (enter the two passwords there). The settings table keeps the old
+  values, so nothing is lost.
+- Migration 015 adds the table `enterprise_actions` and the column
+  `admin_log.target_user_id`. Additive.
+
+### Updating from 1.1.x
+
+Upload all folders except `config/` and `storage/` and open the
+installation in the browser. Afterwards check Settings → E-mail (outgoing)
+and send a test e-mail; if a yellow box asks for it, paste the shown
+section into `config/config.php`.
+
 ## [1.1.0] – 2026-12-07
 
 A new password type: UUIDs. It also contains the security update of the

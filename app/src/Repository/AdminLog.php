@@ -32,6 +32,7 @@ final class AdminLog
             'action'       => mb_substr($action, 0, 40),
             'actor_id'     => $actor !== null ? (int) $actor['id'] : null,
             'actor_label'  => $actor !== null ? Enterprise::label($actor) : '',
+            'target_user_id' => $target !== null && isset($target['id']) ? (int) $target['id'] : null,
             'target_label' => $target !== null ? Enterprise::label($target) : '',
             'detail'       => mb_substr($detail, 0, 300),
             'created_at'   => Users::now(),

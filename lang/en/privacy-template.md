@@ -22,6 +22,7 @@ The sign-in page and the public generator set no cookie. After a successful sign
 
 - **psp_session** – keeps you signed in. Deleted when the browser is closed; invalid after 12 hours at the latest, or after 2 hours without activity.
 - **psp_key** – holds a key with which only your browser can open the encrypted history during the session. Same lifetime as psp_session.
+- **psp_known** – marks this browser as one that signed in successfully before, so that wrong passwords typed by strangers cannot lock you out. Contains only an expiry date and a check value (no name, no address); nothing about it is stored on the server. Valid for 180 days; worthless after a password change.
 - **psp_device** – only if you use device approval for a bookmark. Random identifier of this browser (on the server only as a check value), valid for about 400 days or until you remove the approval.
 
 All cookies are technically necessary; no consent is required for them (§ 25 (2) TDDDG).

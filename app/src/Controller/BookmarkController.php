@@ -36,7 +36,7 @@ final class BookmarkController extends Controller
     {
         // Shown once: taken from the session right away, so reloading the
         // page neither shows the link again nor repeats the action.
-        $newKey = Session::get(self::NEW_KEY);
+        $newKey = Session::getSealed(self::NEW_KEY);
         Session::forget(self::NEW_KEY);
         $this->listPage(['newKey' => is_array($newKey) ? $newKey : null]);
     }
@@ -183,7 +183,8 @@ final class BookmarkController extends Controller
      */
     private function showKey(int $id, string $key, string $name, string $message): never
     {
-        Session::set(self::NEW_KEY, [
+        // Sealed: the link holds the bookmark key (Session::setSealed).
+        Session::setSealed(self::NEW_KEY, [
             'id'   => $id,
             'name' => $name,
             'url'  => Url::to('/g', [], true) . '#k=' . $key,

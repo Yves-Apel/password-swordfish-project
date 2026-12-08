@@ -340,6 +340,193 @@ check('DKIM: changed body fails', !\Psp\Mail\Dkim::alignedPass(\Psp\Mail\Dkim::v
 check('DKIM: changed subject fails', !\Psp\Mail\Dkim::alignedPass(\Psp\Mail\Dkim::verify(str_replace('Subject: pw 20z', 'Subject: pw 30z', $signed)), 'example.org'));
 check('DKIM: unsigned mail fails', !\Psp\Mail\Dkim::alignedPass(\Psp\Mail\Dkim::verify($dkimMail($fields, "Hello", false)), 'example.org'));
 
+echo "Security fixes 1.2.0\n";
+// F01: mail servers only in config.php, written with explanations.
+$cfg = ['db' => ['host' => 'localhost', 'pass' => "it's \"secret\"\n"], 'app' => ['secret' => 'x', 'debug' => false],
+    'mail' => ['transport' => 'log', 'smtp' => ['host' => 'mail.example.com', 'port' => '465', 'encryption' => 'ssl', 'user' => 'u', 'pass' => "p'w", 'from' => 'noreply@example.com']]];
+$src = Config::render($cfg);
+$tmpCfg = tempnam(sys_get_temp_dir(), 'pspcfg');
+file_put_contents($tmpCfg, $src);
+$loaded = require $tmpCfg;
+unlink($tmpCfg);
+check('F01 config: rendered file loads back exactly (prepared form)', $loaded === Config::prepare($cfg));
+check('F01 config: SMTP values normalised, IMAP section added empty with instructions', ($loaded['mail']['smtp']['port'] ?? 0) === 465
+    && ($loaded['mail']['imap']['host'] ?? 'x') === '' && str_contains($src, "fill in only if you want passwords by e-mail")
+    && str_contains($src, "'smtp' => [") && str_contains($src, 'encryption: \'starttls\''));
+check('F01 config: an empty SMTP section says it is not set up yet', str_contains(Config::render(['app' => []]), 'NOT SET UP YET'));
+$savedCfg = Config::all();
+Config::set(['app' => ['secret' => $savedCfg['app']['secret'], 'url' => 'https://pw.example.com'], 'mail' => $loaded['mail']]);
+check('F01 config: MailConfig reads the servers from config.php', \Psp\MailConfig::inConfig() && \Psp\MailConfig::smtp()['host'] === 'mail.example.com'
+    && \Psp\MailConfig::smtpConfigured() && !\Psp\MailConfig::imapConfigured());
+Config::set(['app' => ['secret' => $savedCfg['app']['secret'], 'url' => 'https://pw.example.com']]);
+check('F01 config: values set by tests or the installer are never written back to config.php', !Config::loadedFromFile() && \Psp\MailConfig::moveToConfig() === false);
+Config::set($savedCfg);
+
+// F02: one counter for all spellings of an address; IPv6 per /64.
+$k = \Psp\Repository\Users::rateKey('bob@example.com');
+check('F02 rate key: accents, width, invisible characters and spaces count as the same address',
+    \Psp\Repository\Users::rateKey("BÓB@example.com") === $k && \Psp\Repository\Users::rateKey("b\u{200B}ob@example.com") === $k
+    && \Psp\Repository\Users::rateKey("bob@example.com\u{00A0}") === $k
+    && (!class_exists(\Normalizer::class) || \Psp\Repository\Users::rateKey("\u{FF42}\u{FF4F}\u{FF42}@example.com") === $k)
+    && \Psp\Repository\Users::rateKey('jimbob@example.com') !== $k);
+$_SERVER['REMOTE_ADDR'] = '2001:db8:1:2:aaaa::1';
+$scopeA = \Psp\Request::ipScope();
+$_SERVER['REMOTE_ADDR'] = '2001:db8:1:2:bbbb::99';
+$scopeB = \Psp\Request::ipScope();
+$_SERVER['REMOTE_ADDR'] = '2001:db8:1:3::1';
+$scopeC = \Psp\Request::ipScope();
+$_SERVER['REMOTE_ADDR'] = '192.0.2.7';
+check('F02 IPv6: addresses of one /64 share a counter, IPv4 stays exact', $scopeA === $scopeB && $scopeA !== $scopeC && \Psp\Request::ipScope() === '192.0.2.7');
+$AC = \Psp\Controller\AuthController::class;
+check('F02 scope: known accounts by id, unknown addresses by the loose key, known devices on their own',
+    $AC::accountScope('BÓB@example.com', ['id' => 7], null) === 'login-user:7'
+    && $AC::accountScope("b\u{200B}ob@example.com", null, null) === $AC::accountScope('bob@example.com', null, null)
+    && $AC::accountScope('bob@example.com', ['id' => 7], '1999999999-' . str_repeat('a', 32)) === 'login-device:1999999999-' . str_repeat('a', 32));
+
+// F07: known device token.
+$kdUser = ['id' => 42, 'session_version' => 3];
+$expires = time() + 3600;
+$mac = substr(Crypto::hmac('known-device:42:' . $expires . ':3'), 0, 32);
+$_COOKIE[\Psp\Security\KnownDevice::COOKIE] = 'junk.' . $expires . '-' . $mac;
+check('F07 known device: a valid token is found', \Psp\Security\KnownDevice::token($kdUser) === $expires . '-' . $mac);
+check('F07 known device: other account, new session version or expiry make it worthless',
+    \Psp\Security\KnownDevice::token(['id' => 43, 'session_version' => 3]) === null
+    && \Psp\Security\KnownDevice::token(['id' => 42, 'session_version' => 4]) === null);
+$_COOKIE[\Psp\Security\KnownDevice::COOKIE] = (time() - 10) . '-' . substr(Crypto::hmac('known-device:42:' . (time() - 10) . ':3'), 0, 32);
+check('F07 known device: expired token refused', \Psp\Security\KnownDevice::token($kdUser) === null);
+unset($_COOKIE[\Psp\Security\KnownDevice::COOKIE]);
+
+// F13/F25: exactly one sender, the address itself never decoded.
+$fromOf = static fn (string $head): ?string => \Psp\Mail\MimeParser::singleFromAddress(\Psp\Mail\MimeParser::parse($head . "\r\nSubject: x\r\n\r\nbody"));
+check('F13 sender: two From fields are not trusted', $fromOf("From: bob@example.com\r\nFrom: mallory@example.com") === null);
+check('F13 sender: two addresses in one From field are not trusted', $fromOf('From: bob@example.com, mallory@example.com') === null);
+check('F25 sender: an encoded display name cannot pose as the address', $fromOf('From: =?utf-8?q?=3Cbob=40example.com=3E?= <mallory@evil.org>') === 'mallory@evil.org'
+    && $fromOf('From: <mallory@evil.org> =?utf-8?q?=3Cbob=40example.com=3E?=') !== 'bob@example.com'
+    && $fromOf('From: =?utf-8?q?bob=40example.com?=') === null);
+check('F13 sender: a normal sender still works', $fromOf('From: "Bob B." <Bob@Example.com>') === 'Bob@Example.com');
+
+// F19: limited number of MIME parts.
+$manyParts = "From: a@example.org\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n";
+for ($i = 0; $i < 500; $i++) {
+    $manyParts .= "--b\r\nContent-Type: text/plain\r\n\r\npart $i\r\n";
+}
+$manyParts .= "--b--\r\n";
+$mp = \Psp\Mail\MimeParser::parse($manyParts);
+check('F19 MIME: at most ' . \Psp\Mail\MimeParser::MAX_PARTS . ' parts are parsed', count($mp->children) < \Psp\Mail\MimeParser::MAX_PARTS && count($mp->children) > 50);
+
+// F26: RSA keys below 1024 bits.
+$weakKey = @openssl_pkey_new(['private_key_bits' => 512, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+if ($weakKey !== false) {
+    $weakPub = preg_replace('/-----[^-]+-----|\s/', '', (string) openssl_pkey_get_details($weakKey)['key']);
+    $resolverBefore = \Psp\Mail\Dkim::$resolver;
+    \Psp\Mail\Dkim::$resolver = static fn (string $name): ?string => $name === 'test._domainkey.example.org' ? 'v=DKIM1; k=rsa; p=' . $weakPub : null;
+    $weakBody = "Hello\r\n";
+    $weakFields = ['From: Alice <alice@example.org>', 'Subject: pw', 'Message-ID: <w1@example.org>'];
+    $bh = base64_encode(hash('sha256', \Psp\Mail\Dkim::bodyRelaxed($weakBody), true));
+    $sig = "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.org; s=test; h=from:subject:message-id; bh=$bh; b=";
+    $data = '';
+    foreach ($weakFields as $f) {
+        $data .= \Psp\Mail\Dkim::headerRelaxed($f) . "\r\n";
+    }
+    openssl_sign($data . \Psp\Mail\Dkim::headerRelaxed($sig), $weakSig, $weakKey, OPENSSL_ALGO_SHA256);
+    $weakMail = $sig . base64_encode($weakSig) . "\r\n" . implode("\r\n", $weakFields) . "\r\n\r\n" . $weakBody;
+    $res = \Psp\Mail\Dkim::verify($weakMail);
+    check('F26 DKIM: a 512-bit RSA key is refused', ($res[0]['result'] ?? '') === 'permerror' && !\Psp\Mail\Dkim::alignedPass($res, 'example.org'));
+    \Psp\Mail\Dkim::$resolver = $resolverBefore;
+} else {
+    check('F26 DKIM: (512-bit key not available in this OpenSSL, skipped)', true);
+}
+
+// F17: installation code from a file on the server.
+$IC = \Psp\Controller\InstallController::class;
+$codeFileExisted = is_file($IC::codeFile());
+$code = $IC::installCode();
+check('F17 installer: code written to storage, 4 groups of 4', is_string($code) && preg_match('/^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/', $code) === 1
+    && trim((string) file_get_contents($IC::codeFile())) === $code);
+check('F17 installer: code checked case- and dash-insensitively, wrong code refused', $IC::codeMatches(strtolower(str_replace('-', ' ', $code)))
+    && !$IC::codeMatches('AAAA-BBBB-CCCC-DDDD') && !$IC::codeMatches(''));
+if (!$codeFileExisted) {
+    @unlink($IC::codeFile());
+}
+check('F17 installer: without the file nothing matches', is_file($IC::codeFile()) || !$IC::codeMatches((string) $code));
+
+// F30: logos drawn anew (metadata and appended data removed), when GD is there.
+if (function_exists('imagecreatetruecolor')) {
+    $im = imagecreatetruecolor(4, 4);
+    ob_start();
+    imagepng($im);
+    $png = (string) ob_get_clean();
+    $evil = $png . '<html><script>alert(1)</script>';
+    $clean = \Psp\Controller\BrandingController::reencode($evil, 'png');
+    check('F30 logo: appended data removed by re-encoding', !str_contains($clean, '<script>') && \Psp\Controller\BrandingController::check($clean) === 'png');
+} else {
+    check('F30 logo: (GD not available here, original kept)', \Psp\Controller\BrandingController::reencode('x', 'png') === 'x');
+}
+
+// F32: the version number only for signed-in users, never on the public generator.
+check('F32 version: asset links carry a token, not the version number', !str_contains(\Psp\Url::asset('css/app.css'), PSP_VERSION)
+    && str_contains(\Psp\Url::asset('css/app.css'), '?v=' . \Psp\Url::versionToken()));
+// Pretends a signed-in user (null: nobody) without a session.
+$asUser = static function (?array $user): void {
+    (new ReflectionProperty(\Psp\Auth::class, 'user'))->setValue(null, $user);
+    (new ReflectionProperty(\Psp\Auth::class, 'loaded'))->setValue(null, $user !== null);
+};
+$footerOut = \Psp\View::render('layout/footer', []);
+$asUser(['id' => 1, 'role' => 'user']);
+$footerIn = \Psp\View::render('layout/footer', []);
+$footerPublicGen = \Psp\View::render('layout/footer', ['hideVersion' => true]);
+$asUser(null);
+check('F32 version: footer shows it only to signed-in users (login and open pages without), never on the public generator',
+    !str_contains($footerOut, PSP_VERSION) && str_contains($footerIn, PSP_VERSION) && !str_contains($footerPublicGen, PSP_VERSION));
+
+// Confirmations in <details> open as a dialog (app.js) unless the form
+// has data-inline. A dialog shows only the text and the button, so a form
+// with its own fields (password, key, checkbox) would never submit.
+$dialogForms = [];
+$viewFiles = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(PSP_ROOT . '/app/views', FilesystemIterator::SKIP_DOTS));
+foreach ($viewFiles as $viewFile) {
+    if ($viewFile->getExtension() !== 'php') {
+        continue;
+    }
+    $src = (string) file_get_contents($viewFile->getPathname());
+    $at = 0;
+    while (($pos = strpos($src, 'class="confirm-box', $at)) !== false) {
+        $at = $pos + 1;
+        $start = strrpos(substr($src, 0, $pos), '<form');
+        $end = strpos($src, '</form>', $pos);
+        if ($start === false || $end === false) {
+            continue;
+        }
+        $lineEnd = strpos($src, "\n", $pos);
+        $openTag = substr($src, $start, ($lineEnd === false ? strlen($src) : $lineEnd) - $start);
+        $block = substr($src, $start, $end - $start);
+        // An embedded PHP tag counts as one piece: its closing mark does not end the element.
+        preg_match_all('/<(?:input|select|textarea)\b(?:<\?=.*?\?>|[^>])*>|\$recoveryField\(/s', $block, $found);
+        foreach ($found[0] as $field) {
+            $hiddenField = str_contains($field, 'type="hidden"') || preg_match('/\shidden[\s>]/', $field) === 1;
+            if (!$hiddenField && !str_contains($field, 'data-confirm-word') && !str_contains($openTag, 'data-inline')) {
+                $dialogForms[] = substr($viewFile->getPathname(), strlen(PSP_ROOT) + 1) . ':' . (substr_count(substr($src, 0, $start), "\n") + 1);
+                break;
+            }
+        }
+    }
+}
+check('Views: confirmations with their own fields unfold in place (data-inline); the dialog could not show them',
+    $dialogForms === [], implode(', ', $dialogForms));
+
+// F16: work after the response (the reset mail of "forgot password").
+$afterRan = [];
+\Psp\Response::afterResponse(static function () use (&$afterRan): void { $afterRan[] = 'a'; });
+\Psp\Response::afterResponse(static function (): void { throw new RuntimeException('test failure'); });
+\Psp\Response::afterResponse(static function () use (&$afterRan): void { $afterRan[] = 'c'; });
+$afterBefore = $afterRan;
+$oldLog = ini_set('error_log', '/dev/null');
+\Psp\Response::runAfterResponse();
+ini_set('error_log', (string) $oldLog);
+\Psp\Response::runAfterResponse(); // queue is empty now: nothing runs twice
+check('F16 forgot: jobs run only after the response, in order, once, a failing one does not stop the others',
+    $afterBefore === [] && $afterRan === ['a', 'c']);
+
 echo "Markdown (additional pages)\n";
 $md = static fn (string $s): string => \Psp\Markdown::toHtml($s);
 check('markdown: heading shifted below the page title', $md('# Impressum') === '<h2>Impressum</h2>');
@@ -689,6 +876,26 @@ if ($dsn !== '' && str_starts_with($dsn, 'mysql:')) {
             && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/m', $sent[1]['text'] ?? '') === 1);
         check('mail: UUIDs stored in the history; info mail explains uuid7', $historyMail() === 6
             && str_contains($sent[2]['text'] ?? '', 'uuid7') && str_contains($sent[2]['text'] ?? '', 'UUID Version 7'));
+        // --- 1.2.0: F13 two From fields, F25 encoded display name, F12 reply limit
+        $n++;
+        $box->mails[$n] = $dkimMail(['From: Mallory <mallory@example.org>', 'To: pw@example.com', 'Subject: pw 20z',
+            'Date: Sat, 28 Nov 2026 12:00:00 +0000', "Message-ID: <m$n@example.org>"], "x\r\n", true, ['From: Alice <alice@example.org>']);
+        $run();
+        check('F13 mail: a signed mail with a second From on top is not answered', $sent === [] && $box->mails === []);
+        $aliceRow = \Psp\Repository\MailSenders::findConfirmed('alice@example.org');
+        \Psp\Repository\MailSenders::setDkim($aliceId, (int) $aliceRow['id'], false);
+        $put('=?utf-8?q?=3Calice=40example.org=3E?= <mallory@evil.example>', 'pw 20z', "x\r\n", false);
+        $run();
+        check('F25 mail: an encoded display name does not make a mail look like the confirmed address', $sent === []);
+        \Psp\Repository\MailSenders::setDkim($aliceId, (int) $aliceRow['id'], true);
+        $db->run('DELETE FROM {usage_log}');
+        for ($i = 0; $i < 7; $i++) {
+            $put('Alice <alice@example.org>', 'pw 20z callme+1-555-0100-now-urgent-text xyz2 xyz3 xyz4', "\r\n");
+        }
+        $run();
+        check('F12 mail: answers without passwords are limited to ' . \Psp\Mail\CommandProcessor::REPLY_LIMIT . ' per hour', count($sent) === \Psp\Mail\CommandProcessor::REPLY_LIMIT);
+        check('F12 mail: unknown words are echoed shortened only', !str_contains($sent[0]['text'] ?? '', 'urgent-text') && str_contains($sent[0]['text'] ?? '', '…'), $sent[0]['text'] ?? '');
+        $db->run('DELETE FROM {usage_log}');
         \Psp\Mail\SystemMailbox::$factory = null;
         \Psp\Mailer::$sink = null;
 
@@ -1022,7 +1229,7 @@ if ($dsn !== '' && str_starts_with($dsn, 'mysql:')) {
             && $E::decide($boss, (int) $req, true) === 'enterprise.error_own_request');
         check('enterprise: a second super admin approves', $E::decide($U::find((int) $carla['id']), (int) $req, true) === null
             && is_array($E::open($boss, $boss['secret'], (int) $req)));
-        check('enterprise: a super admin cannot remove themselves', $E::removeSuperadmin($boss, $U::find((int) $boss['id'])) === 'enterprise.error_self');
+        check('enterprise: a super admin may give up the role while another key holder stays', $E::removeBlocker($boss, $U::find((int) $boss['id'])) === null);
         $E::setFourEyes($boss, false);
         $db->update('users', ['twofa_before_super' => 0], ['id' => (int) $carla['id']]); // as if carla had it off before
         check('enterprise: a removed super admin gets the own login code setting back', $E::removeSuperadmin($boss, $U::find((int) $carla['id'])) === null
@@ -1145,6 +1352,154 @@ if ($dsn !== '' && str_starts_with($dsn, 'mysql:')) {
             $m = new \ReflectionMethod($R, 'cell');
             return $m->invoke(null, '=HYPERLINK("x")') === "\"'=HYPERLINK(\"\"x\"\")\"" && $m->invoke(null, '-5') === '-5';
         })());
+
+        echo "Security fixes 1.2.0 (database)\n";
+        $E = \Psp\Repository\Enterprise::class;
+        $U = \Psp\Repository\Users::class;
+        $fxSent = [];
+        \Psp\Mailer::$sink = static function (string $to, string $subject) use (&$fxSent): bool {
+            $fxSent[] = [$to, $subject];
+            return true;
+        };
+        $fx = $makeUser('fx-admin@example.com');
+        $db->update('users', ['role' => 'admin', 'name' => 'Fx'], ['id' => (int) $fx['id']]);
+        $fx = ['secret' => $fx['secret']] + $U::find((int) $fx['id']);
+        if ($E::enabled()) {
+            $E::disable($fx);
+        }
+        $db->run('DELETE FROM {users} WHERE id <> ?', [(int) $fx['id']]);
+        $companyKey = $E::enable($U::find((int) $fx['id']), $fx['secret']);
+        $fx = ['secret' => $fx['secret']] + $U::find((int) $fx['id']);
+        $mk = static function (string $email, string $role) use ($U): array {
+            $id = $U::createInvited($email, ucfirst(strstr($email, '@', true)), $role, 'en');
+            $U::activate($id, 'Ein-Passwort-123!');
+            $user = $U::find($id);
+            return ['secret' => \Psp\Crypto::unwrapSecret('Ein-Passwort-123!', $user)] + $user;
+        };
+        $fb = $mk('fx-b@example.com', 'admin');
+        $E::addSuperadmin($fx, $fx['secret'], $U::find((int) $fb['id']));
+        $fb = ['secret' => $fb['secret']] + $U::find((int) $fb['id']);
+        $fc = $mk('fx-c@example.com', 'admin');
+
+        $aboutOut = \Psp\View::render('pages/about', ['sourceUrl' => '']);
+        $asUser($U::find((int) $fx['id']));
+        $aboutIn = \Psp\View::render('pages/about', ['sourceUrl' => '']);
+        $asUser(null);
+        check('F32 version: About shows the version and library versions only to signed-in users',
+            !str_contains($aboutOut, PSP_VERSION) && !str_contains($aboutOut, 'PHPMailer 7.')
+            && str_contains($aboutOut, 'PHPMailer') && str_contains($aboutIn, 'Password Swordfish Project ' . PSP_VERSION)
+            && str_contains($aboutIn, 'PHPMailer 7.'));
+
+        $D = \Psp\Controller\AdminUserController::class;
+        check('F04 roles: a normal admin may not unlock a super admin or ask them for a new password', !$D::mayManageSuperadmin($fc, $fb)
+            && $D::mayManageSuperadmin($fx, $fb) && $D::mayManageSuperadmin($fc, $mk('fx-u@example.com', 'user')));
+
+        check('F03 four-eyes: on with two key holders', $E::setFourEyes($fx, true) === null && $E::actionsNeedApproval());
+        $act = $E::requestAction($fx, $E::ACTION_FOUR_EYES_OFF);
+        check('F03 four-eyes: switching off waits for a second super admin', $E::fourEyes() && count($E::pendingActions()) === 1
+            && $E::decideAction($fx, $act, true) === 'enterprise.error_own_request'
+            && $E::decideAction($fc, $act, true) === 'enterprise.error_no_key' && $E::fourEyes());
+        check('F03 four-eyes: the second super admin confirms, then it happens', $E::decideAction($fb, $act, true) === null && !$E::fourEyes()
+            && $E::action($act)['status'] === 'done');
+        $E::setFourEyes($fx, true);
+        check('F03 four-eyes: with a wrong company recovery key nothing happens', $E::executeWithRecoveryKey($fx, $E::ACTION_FOUR_EYES_OFF, null, 'AAAA-BBBB') === 'enterprise.error_recovery'
+            && $E::fourEyes());
+        check('F03 four-eyes: the company recovery key confirms instead of a second super admin', $E::executeWithRecoveryKey($fx, $E::ACTION_FOUR_EYES_OFF, null, $companyKey) === null
+            && !$E::fourEyes() && (string) $db->value("SELECT type FROM {enterprise_events} ORDER BY id DESC LIMIT 1") === 'action_recovery_key');
+        $old = $E::requestAction($fx, $E::ACTION_DISABLE);
+        $db->update('enterprise_actions', ['created_at' => gmdate('Y-m-d H:i:s', time() - 73 * 3600)], ['id' => $old]);
+        check('F03 four-eyes: a request expires after 72 hours', $E::pendingActions() === [] && $E::action($old)['status'] === 'expired');
+        // A super admin whose password was reset without recovery key (e.g. by someone who took over the account) has no usable key.
+        $U::resetWithNewKeys((int) $fb['id'], 'Neues-Passwort-456!');
+        $fbNow = $U::find((int) $fb['id']);
+        check('F03 keys: a reset with new keys removes the unusable copy of the company key', !$E::hasKey((int) $fb['id']) && $E::keyHolders() === 1);
+        check('F03 keys: without a key no one else can be removed, and the last key holder stays', $E::removeBlocker($fbNow, $U::find((int) $fx['id'])) === 'enterprise.error_no_key'
+            && $E::removeBlocker($fx, $U::find((int) $fx['id'])) === 'enterprise.error_last_key');
+        check('F03 keys: without a key the mode cannot be switched off', $E::execute($fbNow, ['type' => $E::ACTION_DISABLE, 'target_id' => null]) === 'enterprise.error_no_key' && $E::enabled());
+        check('F03 keys: a super admin without key can give up the role', $E::removeBlocker($fbNow, $fbNow) === null && $E::removeSuperadmin($fbNow, $fbNow) === null
+            && $U::find((int) $fb['id'])['role'] === 'admin');
+        check('F03 delete: with four-eyes a super admin is not deleted directly', (function () use ($E, $D, $fx, $mk, $U): bool {
+            $s2 = $mk('fx-s2@example.com', 'admin');
+            $E::addSuperadmin($fx, $fx['secret'], $U::find((int) $s2['id']));
+            $E::setFourEyes($fx, true);
+            $blocked = $D::deleteBlocker($fx, $U::find((int) $s2['id'])) === 'admin.users.error_superadmin_delete_four_eyes';
+            $E::setFourEyes($fx, false);
+            return $blocked && $D::deleteBlocker($fx, $U::find((int) $s2['id'])) === null;
+        })());
+
+        $fu = $mk('fx-user@example.com', 'user');
+        $acc = (int) $E::request($fx, $fu, 'Test');
+        $db->update('enterprise_access', ['decided_at' => gmdate('Y-m-d H:i:s', time() - 73 * 3600)], ['id' => $acc]);
+        check('F20 approval: unused for 72 hours it expires', $E::open($fx, $fx['secret'], $acc) === 'enterprise.error_approval_expired'
+            && $E::state($E::access($acc)) === 'expired');
+
+        $R = \Psp\Security\Retention::class;
+        \Psp\Settings::set('retention_days', '0');
+        $fxSent = [];
+        check('F05 retention: in enterprise mode only super admins change it', !$R::mayChange($fc) && $R::mayChange($fx));
+        check('F05 retention: a shorter period waits 7 days and all admins are told', $R::change($fx, 30) === 'pending'
+            && \Psp\Settings::int('retention_days') === 0 && \Psp\Settings::get('retention_pending') === '30'
+            && count($fxSent) === (int) $db->value("SELECT COUNT(*) FROM {users} WHERE status = 'active' AND role IN ('admin', 'superadmin')"));
+        check('F05 retention: choosing the old value again cancels it', $R::change($fx, 0) === 'applied' && \Psp\Settings::get('retention_pending') === '');
+        $R::change($fx, 365);
+        $R::applyDue();
+        $notYet = \Psp\Settings::int('retention_days') === 0;
+        \Psp\Settings::set('retention_pending_at', gmdate('Y-m-d H:i:s', time() - 60));
+        $R::applyDue();
+        check('F05 retention: the cron job applies it only when the date has come', $notYet && \Psp\Settings::int('retention_days') === 365);
+        check('F05 retention: a longer period applies at once', $R::change($fx, 0) === 'applied' && \Psp\Settings::int('retention_days') === 0);
+
+        $anna = $mk('anna@example.com', 'user');
+        $hanna = $mk('hanna@example.com', 'user');
+        \Psp\Repository\AdminLog::add($fx, 'user_invited', $U::find((int) $hanna['id']));
+        $db->insert('admin_log', ['action' => 'role_changed', 'actor_label' => 'Fx', 'target_label' => 'Hanna (hanna@example.com)', 'detail' => 'old entry', 'created_at' => gmdate('Y-m-d H:i:s')]);
+        \Psp\Repository\AdminLog::add($fx, 'reset_sent', $U::find((int) $anna['id']));
+        $annaLog = \Psp\Repository\DataExport::build((int) $anna['id'])['admin_log_about_you'] ?? null;
+        $hannaLog = \Psp\Repository\DataExport::build((int) $hanna['id'])['admin_log_about_you'] ?? null;
+        check('F11 export: "anna@" does not get the entries about "hanna@"', is_array($annaLog) && count($annaLog) === 1 && $annaLog[0]['action'] === 'reset_sent');
+        check('F11 export: own entries are found by id and old ones by the exact address', is_array($hannaLog) && count($hannaLog) === 2);
+
+        $AC = \Psp\Controller\AuthController::class;
+        $L = \Psp\Repository\LoginEvents::class;
+        $db->update('users', ['password_changed_at' => gmdate('Y-m-d H:i:s', time() - 7200)], ['id' => (int) $anna['id']]);
+        $annaNow = $U::find((int) $anna['id']);
+        for ($i = 0; $i < $AC::CODE_BLOCK_AFTER; $i++) {
+            $L::add((int) $anna['id'], $L::CODE_FAILED);
+        }
+        check('F08 codes: wrong codes are counted per day', $AC::codeFailures($annaNow) === $AC::CODE_BLOCK_AFTER && !$AC::codeBlocked($annaNow));
+        $L::add((int) $anna['id'], $L::CODE_BLOCKED);
+        check('F08 codes: after the block the code login stays blocked', $AC::codeBlocked($annaNow));
+        $db->update('users', ['password_changed_at' => gmdate('Y-m-d H:i:s', time() + 1)], ['id' => (int) $anna['id']]);
+        check('F08 codes: a new password ends the block', !$AC::codeBlocked($U::find((int) $anna['id'])) && $AC::codeFailures($U::find((int) $anna['id'])) === 0);
+
+        \Psp\Security\RateLimiter::hit('fx-test');
+        $db->run('UPDATE {attempts} SET created_at = ?', [gmdate('Y-m-d H:i:s', time() - 7200)]);
+        \Psp\Security\RateLimiter::hit('fx-test');
+        check('F23 attempts: kept only as long as the longest limit window (1 hour)', \Psp\Security\RateLimiter::purge() >= 1
+            && (int) $db->value('SELECT COUNT(*) FROM {attempts}') === 1);
+
+        $legacyBm = $db->insert('bookmarks', ['user_id' => (int) $anna['id'], 'name' => 'Old readable name', 'key_hash' => str_repeat('c', 64), 'created_at' => gmdate('Y-m-d H:i:s')]);
+        \Psp\Repository\Bookmarks::update((int) $anna['id'], $legacyBm, 'New secret name', null, null, false);
+        $bmRow = $db->one('SELECT * FROM {bookmarks} WHERE id = ?', [$legacyBm]);
+        check('F24 bookmarks: renaming an old bookmark writes no readable name', $bmRow['name'] === ''
+            && \Psp\Crypto::open((string) $bmRow['name_enc'], $anna['secret'], (string) $annaNow['public_key']) === 'New secret name');
+
+        $H = \Psp\Repository\History::class;
+        $H::add($anna, 'web', ['a', 'b', 'c']);
+        $big = $H::page((int) $anna['id'], PHP_INT_MAX);
+        check('F28 history: a huge page number shows the last page instead of an error', count($big['batches']) === 1);
+        check('F29 history: passwords stored from the generator page are counted per day', $H::webCountSince((int) $anna['id'], 86400) === 3
+            && $H::WEB_DAY_LIMIT > 0);
+
+        $cfgNow = Config::all();
+        \Psp\Settings::set('smtp_host', 'legacy.example.com');
+        \Psp\Settings::set('smtp_from', 'old@example.com');
+        check('F01 legacy: without the section in config.php the old values are used read-only', \Psp\MailConfig::legacyInUse()
+            && \Psp\MailConfig::smtp()['host'] === 'legacy.example.com' && !\Psp\MailConfig::moveToConfig());
+        Config::set($cfgNow + ['mail' => ['smtp' => ['host' => 'new.example.com', 'from' => 'n@example.com']]]);
+        check('F01 legacy: once config.php has the section, the database values are ignored', \Psp\MailConfig::smtp()['host'] === 'new.example.com');
+        Config::set($cfgNow);
+        \Psp\Mailer::$sink = null;
     } finally {
         $dropAll();
     }

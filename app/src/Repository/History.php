@@ -29,6 +29,19 @@ final class History
     /** Longest password accepted for storage. */
     public const MAX_PASSWORD_LENGTH = 512;
 
+    /** Passwords a user may store from the generator page within 24 hours (keeps the database from being filled). */
+    public const WEB_DAY_LIMIT = 5000;
+
+    /** Passwords stored from the generator page by a user within the last $seconds. */
+    public static function webCountSince(int $userId, int $seconds): int
+    {
+        return (int) Database::get()->value(
+            "SELECT COUNT(*) FROM {history_items} i JOIN {history_batches} b ON b.id = i.batch_id
+             WHERE b.user_id = ? AND b.source = 'web' AND b.created_at > ?",
+            [$userId, gmdate('Y-m-d H:i:s', time() - $seconds)],
+        );
+    }
+
     /**
      * Stores one generation request.
      *
@@ -71,7 +84,11 @@ final class History
         [$where, $params] = self::filter($userId, $source, $used);
 
         $total = (int) $db->value("SELECT COUNT(*) FROM {history_batches} b WHERE $where", $params);
-        $offset = max(0, ($page - 1) * self::PER_PAGE);
+        // A page number from the address could be huge (integer overflow
+        // in the offset): stay within the pages that exist.
+        $last = max(1, (int) ceil($total / self::PER_PAGE));
+        $page = min(max(1, $page), $last);
+        $offset = ($page - 1) * self::PER_PAGE;
         $batches = $db->all(
             "SELECT b.* FROM {history_batches} b WHERE $where ORDER BY b.created_at DESC, b.id DESC
              LIMIT " . self::PER_PAGE . " OFFSET $offset",

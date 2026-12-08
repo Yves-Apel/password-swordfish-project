@@ -169,8 +169,11 @@ final class Bookmarks
             // Key unknown after a reset with new keys: the page keeps its title
             // until a new link is created.
             ($row['title_enc'] ?? null) !== null => [],
-            // Not opened since 0.8.1: the page still uses the readable name.
-            default => ['name' => $name, 'title_enc' => null],
+            // Not opened since 0.8.1 and the key is unknown: the new name is
+            // not written readable (rule 12), and the old readable one goes
+            // too. The page shows its general heading until a new link is
+            // created (which sets the encrypted title).
+            default => ['name' => '', 'title_enc' => null],
         };
         Database::get()->update('bookmarks', [
             'name_enc'        => Vault::seal($name, $userId),

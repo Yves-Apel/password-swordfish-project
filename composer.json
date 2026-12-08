@@ -5,7 +5,7 @@
     "license": "AGPL-3.0-or-later",
     "require": {
         "php": ">=8.2",
-        "phpmailer/phpmailer": "7.4.1"
+        "phpmailer/phpmailer": "7.5.0"
     },
     "extra": {
         "note": "Parts list only. Third-party code is bundled in /vendor by hand (see docs/THIRD_PARTY.md), so the software can be installed by FTP without Composer. This file and composer.lock exist so that GitHub can warn about known vulnerabilities in the bundled versions. Do not run composer install."

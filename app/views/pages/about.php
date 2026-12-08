@@ -2,8 +2,8 @@
 /**
  * Password Swordfish Project
  *
- * "About": version, licence, source code (AGPL section 13), third-party
- * components and how the project was made.
+ * "About": version (only for signed-in users), licence, source code
+ * (AGPL section 13), third-party components and how the project was made.
  *
  * @var string $sourceUrl  set by the administrator; empty = not set
  *
@@ -14,11 +14,15 @@
 
 declare(strict_types=1);
 
+use Psp\Auth;
 use Psp\View;
+
+// The page is open to everybody; version numbers only for signed-in users.
+$signedIn = Auth::user() !== null;
 
 // Component, licence, link. Names and licences are not translated.
 $components = [
-    ['PHPMailer 7.4.1', 'LGPL 2.1', 'https://github.com/PHPMailer/PHPMailer'],
+    ['PHPMailer' . ($signedIn ? ' 7.5.0' : ''), 'LGPL 2.1', 'https://github.com/PHPMailer/PHPMailer'],
     ['Roboto, Roboto Mono', 'SIL Open Font License 1.1', 'https://github.com/googlefonts/roboto-classic'],
     ['Material Symbols', 'Apache License 2.0', 'https://github.com/google/material-design-icons'],
     ['EFF Large Wordlist – Electronic Frontier Foundation', 'CC BY 3.0 US', 'https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases'],
@@ -30,8 +34,10 @@ $safeSource = preg_match('#^https?://#i', $sourceUrl) === 1 ? $sourceUrl : '';
     <h1><?= View::t('about.title') ?></h1>
     <p><?= View::t('about.intro') ?></p>
 
+    <?php if ($signedIn): ?>
     <h2><?= View::t('about.version_title') ?></h2>
     <p>Password Swordfish Project <?= View::e(PSP_VERSION) ?></p>
+    <?php endif; ?>
 
     <h2><?= View::t('about.license_title') ?></h2>
     <p><?= View::t('about.license_text') ?>

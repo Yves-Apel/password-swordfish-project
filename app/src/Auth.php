@@ -124,6 +124,8 @@ final class Auth
         self::$user = Users::find((int) $user['id']);
         self::$loaded = true;
         Lang::set((string) $user['lang']);
+        // This browser may now skip the attempt limit of the account.
+        \Psp\Security\KnownDevice::remember(self::$user ?? $user);
     }
 
     /**
@@ -138,6 +140,13 @@ final class Auth
             return null;
         }
         return Crypto::unwrapFromSession($blob, $cookie);
+    }
+
+    /** The key from the psp_key cookie of this request (or the one just set), or null. */
+    public static function cookieKey(): ?string
+    {
+        $cookie = self::$freshCookieKey ?? ($_COOKIE[Session::KEY_COOKIE] ?? null);
+        return is_string($cookie) && $cookie !== '' ? $cookie : null;
     }
 
     /** Replaces the key kept in the session (after password changes). */

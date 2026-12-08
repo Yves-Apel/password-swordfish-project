@@ -80,6 +80,23 @@ final class Users
         return mb_strtolower(trim($email));
     }
 
+    /**
+     * Key for counting attempts per address. The database compares
+     * addresses loosely (accents, width, invisible characters), so the
+     * counter must not tell "bob@" and "bób@" apart either: this removes
+     * invisible characters, spaces and accents and folds the case.
+     * (Known accounts are counted by their id, see AuthController.)
+     */
+    public static function rateKey(string $email): string
+    {
+        $s = $email;
+        if (class_exists(\Normalizer::class)) {
+            $s = (string) \Normalizer::normalize($s, \Normalizer::FORM_KD);
+        }
+        $s = (string) preg_replace('/[\p{Mn}\p{Cf}\p{Z}\s]+/u', '', $s);
+        return mb_strtolower($s);
+    }
+
     public static function validEmail(string $email): bool
     {
         return filter_var($email, FILTER_VALIDATE_EMAIL) !== false && strlen($email) <= 254;
@@ -230,6 +247,10 @@ final class Users
             $db->run('DELETE FROM {history_batches} WHERE user_id = ? AND pending_rescue = 0', [$id]);
         }
         $db->run('DELETE FROM {mail_senders} WHERE user_id = ?', [$id]);
+        // A super admin's copy of the company key was sealed for the old key
+        // pair and can never be opened again: remove it, so that the rules
+        // about key holders (Enterprise::removeBlocker) see the truth.
+        $db->run('DELETE FROM {enterprise_keys} WHERE user_id = ?', [$id]);
         $recovery = self::activate($id, $newPassword);
         self::renameAfterNewKeys(self::find($id) ?? throw new \RuntimeException('User not found.'));
         return $recovery;
