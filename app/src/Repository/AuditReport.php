@@ -98,6 +98,9 @@ final class AuditReport
                 'enterprise'       => $enterprise,
                 'four_eyes'        => $enterprise && Enterprise::fourEyes(),
                 'superadmins'      => $enterprise ? count(Enterprise::superadmins()) : 0,
+                'company_key_changed_at' => $enterprise ? Settings::get('enterprise_key_rotated_at') : '',
+                'company_key_pending'    => $enterprise ? Enterprise::rotationPending() : '',
+                'company_recovery_key'   => $enterprise ? Enterprise::recoveryState() : '',
                 'cron_last_run'    => Settings::get('cron_last_run'),
             ],
             'users'      => array_map(static fn (array $u): array => [

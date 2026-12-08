@@ -19,6 +19,10 @@
  * @var bool $fourEyes
  * @var int $keyHolders
  * @var list<array<string, mixed>> $actions  protected actions waiting for a second super admin
+ * @var string $rotationPending  since when a change of the company key is pending ('' if none)
+ * @var list<string> $rotationPendingFor  super admins who left since then
+ * @var string $keyRotatedAt  last change of the company key ('' if never)
+ * @var string $recoveryState  see Enterprise::recoveryState()
  * @var array<string, mixed> $user
  *
  * @copyright 2026 Yves Apel
@@ -101,6 +105,24 @@ $recoveryField = static function (string $id) use ($fourEyes): string {
     <?php endif; ?>
 </div>
 <?php return; endif; ?>
+
+<?php if ($isSuper && $rotationPending !== ''): ?>
+<div class="alert alert-warning" role="alert">
+    <?= View::icon('warning') ?>
+    <div>
+        <p><strong><?= View::t('enterprise.key_pending_title') ?></strong></p>
+        <p class="small"><?= View::t('enterprise.key_pending_text', ['names' => implode(', ', $rotationPendingFor)]) ?></p>
+        <?php if ($hasKey): ?>
+            <form method="post" action="<?= View::url('/admin/enterprise/rotate') ?>">
+                <?= Csrf::field() ?>
+                <button type="submit" class="btn"><?= View::icon('refresh') ?><?= View::t('enterprise.key_rotate_now') ?></button>
+            </form>
+        <?php else: ?>
+            <p class="small"><?= View::t('enterprise.key_pending_no_key') ?></p>
+        <?php endif; ?>
+    </div>
+</div>
+<?php endif; ?>
 
 <?php if (!$isSuper || !$hasKey): ?>
 <div class="card">
@@ -242,6 +264,68 @@ $recoveryField = static function (string $id) use ($fourEyes): string {
 <?php endif; ?>
 <?php endif; ?>
 
+<?php if ($isSuper): ?>
+<div class="card" id="company-key">
+    <div class="card-title"><?= View::icon('key') ?><h2><?= View::t('enterprise.key_title') ?></h2></div>
+    <p class="small"><?= View::t('enterprise.key_intro') ?></p>
+    <p class="small muted"><?= $keyRotatedAt !== ''
+        ? View::tHtml('enterprise.key_rotated_at', [], ['date' => View::date($keyRotatedAt)])
+        : View::t('enterprise.key_never_rotated') ?></p>
+    <?php if ($hasKey): ?>
+        <details>
+            <summary class="btn btn-outline"><?= View::icon('refresh') ?><?= View::t('enterprise.key_rotate') ?></summary>
+            <form method="post" action="<?= View::url('/admin/enterprise/rotate') ?>" class="confirm-box">
+                <?= Csrf::field() ?>
+                <p class="small"><?= View::t('enterprise.key_rotate_confirm') ?></p>
+                <button type="submit" class="btn"><?= View::t('enterprise.key_rotate') ?></button>
+            </form>
+        </details>
+    <?php endif; ?>
+
+    <div class="card-section">
+        <h3 class="card-heading"><?= View::t('enterprise.recovery_title') ?></h3>
+        <?php if ($recoveryState === \Psp\Repository\Enterprise::RECOVERY_LEGACY): ?>
+            <div class="alert"><?= View::icon('info') ?><p><?= View::t('enterprise.recovery_state_legacy') ?></p></div>
+        <?php elseif ($recoveryState === \Psp\Repository\Enterprise::RECOVERY_MISSING): ?>
+            <div class="alert alert-warning" role="alert"><?= View::icon('warning') ?><p><?= View::t('enterprise.recovery_state_missing') ?></p></div>
+        <?php else: ?>
+            <p class="small"><?= View::t('enterprise.recovery_state_ok') ?></p>
+        <?php endif; ?>
+        <div class="row top">
+        <?php if ($recoveryState === \Psp\Repository\Enterprise::RECOVERY_LEGACY): ?>
+            <details>
+                <summary class="btn btn-outline"><?= View::icon('key') ?><?= View::t('enterprise.recovery_convert') ?></summary>
+                <form method="post" action="<?= View::url('/admin/enterprise/recovery-convert') ?>" class="confirm-box" data-inline>
+                    <?= Csrf::field() ?>
+                    <p class="small"><?= View::t('enterprise.recovery_convert_confirm') ?></p>
+                    <div class="field">
+                        <label for="ent-convert"><?= View::t('enterprise.recovery_label') ?></label>
+                        <input type="text" id="ent-convert" name="recovery_key" class="mono" autocomplete="off" spellcheck="false" required>
+                    </div>
+                    <button type="submit" class="btn"><?= View::t('enterprise.recovery_convert') ?></button>
+                </form>
+            </details>
+        <?php endif; ?>
+        <?php if ($hasKey): ?>
+            <details>
+                <summary class="btn btn-outline"><?= View::icon('key') ?><?= View::t('enterprise.recovery_new') ?></summary>
+                <form method="post" action="<?= View::url('/admin/enterprise/recovery-key') ?>" class="confirm-box" data-inline>
+                    <?= Csrf::field() ?>
+                    <p class="small"><?= View::t('enterprise.recovery_new_confirm') ?></p>
+                    <?php if ($fourEyes): ?><p class="small"><?= View::t('enterprise.recovery_new_four_eyes') ?></p><?php endif; ?>
+                    <div class="field">
+                        <label for="ent-new-recovery-password"><?= View::t('enterprise.your_password') ?></label>
+                        <input type="password" id="ent-new-recovery-password" name="password" autocomplete="current-password" required>
+                    </div>
+                    <button type="submit" class="btn btn-danger"><?= View::t('enterprise.recovery_new') ?></button>
+                </form>
+            </details>
+        <?php endif; ?>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
 <div class="card" id="superadmins">
     <div class="card-title"><?= View::icon('group') ?><h2><?= View::t('enterprise.superadmins_title') ?></h2></div>
     <p class="small"><?= View::t('enterprise.superadmins_intro') ?></p>
@@ -259,6 +343,7 @@ $recoveryField = static function (string $id) use ($fourEyes): string {
                         <form method="post" action="<?= View::url('/admin/enterprise/superadmins/' . (int) $s['id'] . '/remove') ?>" class="confirm-box"<?= $fourEyes ? ' data-inline' : '' ?>>
                             <?= Csrf::field() ?>
                             <p class="small"><?= View::t('enterprise.superadmin_remove_confirm', ['name' => trim($s['name']) !== '' ? $s['name'] : $s['email']]) ?></p>
+                            <p class="small"><?= View::t('enterprise.superadmin_remove_key', ['name' => trim($s['name']) !== '' ? $s['name'] : $s['email']]) ?></p>
                             <?php if ($fourEyes): ?><p class="small"><?= View::t('enterprise.action_needs_second') ?></p><?php endif; ?>
                             <?= $recoveryField('rk-remove-' . (int) $s['id']) ?>
                             <button type="submit" class="btn btn-danger"><?= View::t('enterprise.superadmin_remove') ?></button>
@@ -270,6 +355,7 @@ $recoveryField = static function (string $id) use ($fourEyes): string {
                         <form method="post" action="<?= View::url('/admin/enterprise/superadmins/' . (int) $s['id'] . '/remove') ?>" class="confirm-box">
                             <?= Csrf::field() ?>
                             <p class="small"><?= View::t('enterprise.step_down_confirm') ?></p>
+                            <p class="small"><?= View::t('enterprise.step_down_key') ?></p>
                             <button type="submit" class="btn btn-danger"><?= View::t('enterprise.step_down') ?></button>
                         </form>
                     </details>

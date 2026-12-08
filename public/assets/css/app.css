@@ -303,6 +303,7 @@ main.wide { max-width: 1240px; }
 .row, .history-item, .cleanup-action { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row > input[type="text"], .row > input[type="email"] { flex: 1; width: auto; min-width: 180px; }
 .row-end { justify-content: flex-end; }
+.row.top { align-items: flex-start; }
 .spacer { flex: 1; }
 
 /* ------------------------------------------------------------------ */
@@ -455,6 +456,7 @@ legend { font-weight: 500; margin-bottom: 8px; padding: 0; }
 .alert-error .icon { color: var(--danger); }
 .alert-warning { background: var(--warning-soft); }
 .alert-warning .icon { color: var(--warning); }
+.alert .btn .icon { color: inherit; }
 
 .snackbar {
   position: fixed; left: 50%; bottom: 24px; z-index: 50;

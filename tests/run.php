@@ -1499,6 +1499,232 @@ if ($dsn !== '' && str_starts_with($dsn, 'mysql:')) {
         Config::set($cfgNow + ['mail' => ['smtp' => ['host' => 'new.example.com', 'from' => 'n@example.com']]]);
         check('F01 legacy: once config.php has the section, the database values are ignored', \Psp\MailConfig::smtp()['host'] === 'new.example.com');
         Config::set($cfgNow);
+
+        echo "Company key change 1.3.0 (database)\n";
+        // F06 from the security test of 1.1.0 (attack Z4): a removed super
+        // admin kept her row of enterprise_keys (e.g. from a backup). With
+        // it, her password and a later copy of the database she must not
+        // open anything that was sealed for the company after her removal.
+        $kx = $makeUser('kx-admin@example.com');
+        $db->update('users', ['role' => 'admin', 'name' => 'Kx'], ['id' => (int) $kx['id']]);
+        $kx = ['secret' => $kx['secret']] + $U::find((int) $kx['id']);
+        if ($E::enabled()) {
+            $E::disable($kx);
+        }
+        $db->run('DELETE FROM {users} WHERE id <> ?', [(int) $kx['id']]);
+        $kxPaper = $E::enable($U::find((int) $kx['id']), $kx['secret']);
+        $kx = ['secret' => $kx['secret']] + $U::find((int) $kx['id']);
+        $ki = $mk('kx-iris@example.com', 'admin');
+        $E::addSuperadmin($kx, $kx['secret'], $U::find((int) $ki['id']));
+        $ki = ['secret' => $ki['secret']] + $U::find((int) $ki['id']);
+        $kg = $mk('kx-gina@example.com', 'user');
+        $H::add($kg, 'web', ['Gina-before']);
+        // The "backup" Iris keeps: her copy of the company key and the escrow copies of that day.
+        $irisOldRow = (string) $db->value('SELECT secret_enc FROM {enterprise_keys} WHERE user_id = ?', [(int) $ki['id']]);
+        $ginaOldEscrow = (string) $db->value('SELECT secret_enc FROM {key_escrow} WHERE user_id = ?', [(int) $kg['id']]);
+        $holder = ['user' => $kx, 'secret' => $kx['secret']];
+        check('F06 setup: Iris is removed as super admin', $E::removeSuperadmin($kx, $U::find((int) $ki['id']), $holder) === null
+            && $U::find((int) $ki['id'])['role'] === 'admin' && !$E::hasKey((int) $ki['id']));
+        $kk = $mk('kx-kim@example.com', 'user');
+        $H::add($kk, 'web', ['Kim-after']);
+        $H::add($kg, 'web', ['Gina-after']);
+        $oldCompany = \Psp\Crypto::open($irisOldRow, $ki['secret'], (string) $ki['public_key']);
+        $oldPublic = $oldCompany !== null ? \Psp\Crypto::publicFromSecret($oldCompany) : '';
+        $escrowNow = static fn (array $u): string => (string) $db->value('SELECT secret_enc FROM {key_escrow} WHERE user_id = ?', [(int) $u['id']]);
+        check('F06 Z4: the old row still gives the old company key (it cannot be taken back)', $oldCompany !== null);
+        check('F06 Z4: the old company key opens nothing of a user added after the removal',
+            \Psp\Crypto::open($escrowNow($kk), (string) $oldCompany, $oldPublic) === null);
+        check('F06 Z4: the old company key no longer opens the current copy of a user who existed before',
+            \Psp\Crypto::open($escrowNow($kg), (string) $oldCompany, $oldPublic) === null);
+        check('F06 Z4: the old company key does not match the current company public key', $oldPublic !== $E::publicKey());
+        // Known limit (decision 0A, stated in the audit report): the user key
+        // pairs stay. An escrow copy from the old backup still gives the
+        // user's key, which opens the user's later entries as well.
+        $ginaFromBackup = \Psp\Crypto::open($ginaOldEscrow, (string) $oldCompany, $oldPublic);
+        $ginaNewCipher = (string) $db->value(
+            'SELECT i.cipher FROM {history_items} i JOIN {history_batches} b ON b.id = i.batch_id WHERE b.user_id = ? ORDER BY i.id DESC LIMIT 1',
+            [(int) $kg['id']],
+        );
+        check('F06 limit (0A): an escrow copy from an old backup still opens later entries of that user',
+            $ginaFromBackup !== null && \Psp\Crypto::open($ginaNewCipher, $ginaFromBackup, (string) $kg['public_key']) === 'Gina-after');
+
+        // Everything else keeps working with the new company key.
+        $kx = ['secret' => $kx['secret']] + $U::find((int) $kx['id']);
+        $kxHolder = ['user' => $kx, 'secret' => $kx['secret']];
+        $openFor = static function (array $super, array $target) use ($E): ?string {
+            $acc = $E::request($super, $target, 'Test 1.3.0');
+            $res = is_int($acc) ? $E::open($super, $super['secret'], $acc) : $acc;
+            return is_array($res) ? $res['secret'] : null;
+        };
+        $kimSecret = $openFor($kx, $U::find((int) $kk['id']));
+        check('F06 after the change: the remaining super admin opens the history of an old and a new user',
+            $kimSecret !== null && $openFor($kx, $U::find((int) $kg['id'])) !== null
+            && ($H::revealBatch($U::find((int) $kk['id']), $kimSecret, (int) $db->value('SELECT id FROM {history_batches} WHERE user_id = ?', [(int) $kk['id']]))[0]['password'] ?? '') === 'Kim-after');
+        check('F06 after the change: event and admin log name the super admin who left, nothing is pending',
+            (int) $db->value("SELECT COUNT(*) FROM {enterprise_events} WHERE type = 'key_rotated_after' AND detail LIKE ?", ['%kx-iris@example.com%']) === 1
+            && (int) $db->value("SELECT COUNT(*) FROM {admin_log} WHERE action = 'enterprise_key_rotated'") >= 1
+            && $E::rotationPending() === '' && \Psp\Settings::get('enterprise_key_rotated_at') !== '');
+        check('F06 recovery key (2C): the key in the safe stays valid after the change, without being entered',
+            $E::recoveryState() === $E::RECOVERY_OK && $E::recoveryKeyValid($kxPaper));
+        $kr = $mk('kx-rita@example.com', 'admin');
+        check('F06 recovery key (2C): an admin becomes super admin with it and can open histories',
+            $E::recover($U::find((int) $kr['id']), $kxPaper) && $E::hasKey((int) $kr['id'])
+            && $openFor(['secret' => $kr['secret']] + $U::find((int) $kr['id']), $U::find((int) $kk['id'])) !== null);
+        $kr = ['secret' => $kr['secret']] + $U::find((int) $kr['id']);
+
+        // A locked super admin gets no new copy; four-eyes goes off with fewer than two key holders.
+        $E::setFourEyes($kx, true);
+        $U::lock((int) $kr['id']);
+        $publicBefore = $E::publicKey();
+        check('F06 manual change: a super admin with a copy renews the key', $E::rotate($kx, $kxHolder) === null && $E::publicKey() !== $publicBefore);
+        check('F06 manual change: a locked super admin gets no new copy', !$E::hasKey((int) $kr['id']) && $E::hasKey((int) $kx['id']));
+        check('F06 manual change: with only one key holder left the four-eyes principle is off', !$E::fourEyes());
+        $U::unlock((int) $kr['id']);
+        check('F06 manual change: unlocking does not bring the copy back', !$E::hasKey((int) $kr['id'])
+            && $E::companySecret($U::find((int) $kr['id']), $kr['secret']) === null);
+        check('F06 manual change: without a copy nothing is changed, the change is pending', $E::rotate($kr, ['user' => $kr, 'secret' => $kr['secret']]) === 'enterprise.error_rotate_no_key'
+            && $E::rotationPending() !== '');
+        check('F06 manual change: the next change by a key holder clears the pending note', $E::rotate($kx, $kxHolder) === null && $E::rotationPending() === '');
+
+        // Stepping down: the key is changed with the own copy, which the removal deletes.
+        $E::recover($U::find((int) $kr['id']), $kxPaper);
+        $kr = ['secret' => $kr['secret']] + $U::find((int) $kr['id']);
+        $ritaRow = (string) $db->value('SELECT secret_enc FROM {enterprise_keys} WHERE user_id = ?', [(int) $kr['id']]);
+        $publicBefore = $E::publicKey();
+        check('F06 stepping down: allowed while another key holder stays, key renewed with the own copy',
+            $E::removeSuperadmin($kr, $U::find((int) $kr['id']), ['user' => $kr, 'secret' => $kr['secret']]) === null
+            && $E::publicKey() !== $publicBefore && $E::rotationPending() === '');
+        $ritaCompany = \Psp\Crypto::open($ritaRow, $kr['secret'], (string) $kr['public_key']);
+        check('F06 stepping down: her old copy opens no current escrow copy', $ritaCompany !== null
+            && \Psp\Crypto::open($escrowNow($kk), $ritaCompany, \Psp\Crypto::publicFromSecret($ritaCompany)) === null);
+
+        // Without a copy (password reset without recovery key): the change waits for a key holder.
+        $E::recover($U::find((int) $kr['id']), $kxPaper);
+        $U::resetWithNewKeys((int) $kr['id'], 'Neues-Passwort-789!');
+        $krNow = $U::find((int) $kr['id']);
+        $krNow = ['secret' => \Psp\Crypto::unwrapSecret('Neues-Passwort-789!', $krNow)] + $krNow;
+        $publicBefore = $E::publicKey();
+        check('F06 pending (5A): stepping down without a copy works, the change is marked as pending',
+            $E::removeSuperadmin($krNow, $U::find((int) $kr['id']), ['user' => $krNow, 'secret' => $krNow['secret']]) === null
+            && $E::publicKey() === $publicBefore && $E::rotationPending() !== '' && in_array($E::label($krNow), $E::rotationPendingFor(), true));
+        check('F06 pending (5A): a key holder renews it, the note goes away', $E::rotate($kx, $kxHolder) === null
+            && $E::rotationPending() === '' && $E::rotationPendingFor() === []);
+
+        // Rescue copies are sealed for the new key as well.
+        $kh = $mk('kx-hank@example.com', 'user');
+        $H::add($kh, 'web', ['Hank-old']);
+        $U::resetWithNewKeys((int) $kh['id'], 'Hank-Neu-Passwort-1!');
+        $E::rotate($kx, $kxHolder);
+        check('F06 rescue: a history set aside before the change is still rescued afterwards',
+            $E::rescue($kx, $kx['secret'], (int) $kh['id'], 'Test 1.3.0') === 1);
+
+        // Removal confirmed by a second super admin: the key is changed with the decider's copy.
+        $kt = $mk('kx-tom@example.com', 'admin');
+        $E::addSuperadmin($kx, $kx['secret'], $U::find((int) $kt['id']));
+        $kt = ['secret' => $kt['secret']] + $U::find((int) $kt['id']);
+        $ku = $mk('kx-uma@example.com', 'admin');
+        $E::addSuperadmin($kx, $kx['secret'], $U::find((int) $ku['id']));
+        $umaRow = (string) $db->value('SELECT secret_enc FROM {enterprise_keys} WHERE user_id = ?', [(int) $ku['id']]);
+        $E::setFourEyes($kx, true);
+        $req = $E::requestAction($kx, $E::ACTION_REMOVE, $U::find((int) $ku['id']));
+        $publicBefore = $E::publicKey();
+        check('F06 four-eyes: the confirmed removal renews the key with the copy of the one who confirms',
+            $E::decideAction($kt, $req, true, $kt['secret']) === null && $U::find((int) $ku['id'])['role'] === 'admin'
+            && $E::publicKey() !== $publicBefore && $E::hasKey((int) $kx['id']) && $E::hasKey((int) $kt['id']));
+        $umaCompany = \Psp\Crypto::open($umaRow, $ku['secret'], (string) $ku['public_key']);
+        check('F06 four-eyes: the removed super admin\'s old copy opens nothing current', $umaCompany !== null
+            && \Psp\Crypto::open($escrowNow($kk), $umaCompany, \Psp\Crypto::publicFromSecret($umaCompany)) === null);
+
+        // New company recovery key (3B): with the password, no confirmation, also with four-eyes on.
+        check('F06 new recovery key: four-eyes is on with two key holders', $E::fourEyes());
+        $newPaper = $E::newRecoveryKey($kt, $kt['secret']);
+        check('F06 new recovery key: created without a second super admin, the old one stops working',
+            is_string($newPaper) && $newPaper !== $kxPaper && !$E::recoveryKeyValid($kxPaper) && $E::recoveryKeyValid($newPaper)
+            && !$E::recover($U::find((int) $ki['id']), $kxPaper));
+        check('F06 new recovery key: logged as event and in the admin log',
+            (int) $db->value("SELECT COUNT(*) FROM {enterprise_events} WHERE type = 'recovery_key_new'") === 1
+            && (int) $db->value("SELECT COUNT(*) FROM {admin_log} WHERE action = 'enterprise_recovery_key_new'") === 1);
+        check('F06 new recovery key: without a copy of the company key none is created', $E::newRecoveryKey($ku, $ku['secret']) === null);
+        check('F06 new recovery key: with it a protected action needs no second super admin',
+            $E::executeWithRecoveryKey($kt, $E::ACTION_FOUR_EYES_OFF, null, $newPaper, $kt['secret']) === null && !$E::fourEyes());
+
+        // Installations switched on before 1.3.0: the recovery key opens the company key directly.
+        $companyNow = $E::companySecret($kx, $kx['secret']);
+        $legacyPaper = \Psp\Crypto::newRecoveryKey();
+        $toLegacy = static function () use ($companyNow, $legacyPaper): void {
+            \Psp\Settings::set('enterprise_recovery_enc', \Psp\Crypto::wrapWithRecovery((string) $companyNow, $legacyPaper));
+            foreach (['enterprise_recovery_secret_enc', 'enterprise_recovery_public_key', 'enterprise_recovery_key_copy'] as $name) {
+                \Psp\Settings::set($name, '');
+            }
+        };
+        $toLegacy();
+        check('F06 legacy recovery key: recognised and still valid', $E::recoveryState() === $E::RECOVERY_LEGACY && $E::recoveryKeyValid($legacyPaper));
+        check('F06 legacy recovery key: a wrong key does not convert', $E::convertRecovery($kx, $newPaper) === 'enterprise.error_recovery'
+            && $E::recoveryState() === $E::RECOVERY_LEGACY);
+        check('F06 legacy recovery key: entered once it is converted and survives a change of the company key',
+            $E::convertRecovery($kx, $legacyPaper) === null && $E::recoveryState() === $E::RECOVERY_OK
+            && \Psp\Settings::get('enterprise_recovery_enc') === '' && $E::rotate($kx, $kxHolder) === null && $E::recoveryKeyValid($legacyPaper));
+        $toLegacy();
+        $E::rotate($kx, $kxHolder);
+        check('F06 legacy recovery key: a change before the conversion makes it invalid, a new one is needed',
+            $E::recoveryState() === $E::RECOVERY_MISSING && !$E::recoveryKeyValid($legacyPaper) && !$E::recover($U::find((int) $ki['id']), $legacyPaper));
+        $newPaper = (string) $E::newRecoveryKey($kx, $kx['secret']);
+        check('F06 legacy recovery key: a new key ends the missing state', $E::recoveryState() === $E::RECOVERY_OK && $E::recoveryKeyValid($newPaper));
+        $companyNow = $E::companySecret($kx, $kx['secret']);
+        $toLegacy = static function () use ($companyNow, $legacyPaper): void {
+            \Psp\Settings::set('enterprise_recovery_enc', \Psp\Crypto::wrapWithRecovery((string) $companyNow, $legacyPaper));
+            foreach (['enterprise_recovery_secret_enc', 'enterprise_recovery_public_key', 'enterprise_recovery_key_copy'] as $name) {
+                \Psp\Settings::set($name, '');
+            }
+        };
+        $toLegacy();
+        check('F06 legacy recovery key: becoming super admin with it converts it too',
+            $E::recover($U::find((int) $ku['id']), $legacyPaper) && $E::recoveryState() === $E::RECOVERY_OK && $E::recoveryKeyValid($legacyPaper));
+        $ku = ['secret' => $ku['secret']] + $U::find((int) $ku['id']);
+
+        // Deleting a super admin account (Admin → Users).
+        $D = \Psp\Controller\AdminUserController::class;
+        $E::removeSuperadmin($kx, $U::find((int) $ku['id']), $kxHolder);
+        $E::removeSuperadmin($kx, $U::find((int) $kt['id']), $kxHolder);
+        $kv = $mk('kx-vera@example.com', 'admin');
+        $E::addSuperadmin($kx, $kx['secret'], $U::find((int) $kv['id']));
+        $U::resetWithNewKeys((int) $kv['id'], 'Vera-Neu-Passwort-1!');
+        check('F06 delete (note 1): the last super admin with a copy of the company key is not deleted',
+            $D::deleteBlocker($U::find((int) $kv['id']), $U::find((int) $kx['id'])) === 'admin.users.error_superadmin_last_key');
+        $kw = $mk('kx-walt@example.com', 'admin');
+        $E::addSuperadmin($kx, $kx['secret'], $U::find((int) $kw['id']));
+        $waltRow = (string) $db->value('SELECT secret_enc FROM {enterprise_keys} WHERE user_id = ?', [(int) $kw['id']]);
+        check('F06 delete (note 1): with another key holder it is allowed', $D::deleteBlocker($kx, $U::find((int) $kw['id'])) === null);
+        $deletedLabel = $E::label($U::find((int) $kw['id']));
+        $kwRow = $U::find((int) $kw['id']);
+        $U::delete((int) $kw['id']);
+        $publicBefore = $E::publicKey();
+        $fxSent = [];
+        $E::afterSuperadminLeft($kx, $kwRow, $kxHolder);
+        \Psp\Controller\EnterpriseController::mailSuperadminDeleted($kx, $kwRow);
+        $waltCompany = \Psp\Crypto::open($waltRow, $kw['secret'], (string) $kw['public_key']);
+        check('F06 delete: the key is renewed after a super admin account was deleted', $E::publicKey() !== $publicBefore
+            && (int) $db->value("SELECT COUNT(*) FROM {enterprise_events} WHERE type = 'key_rotated_after' AND detail = ?", [$deletedLabel]) === 1
+            && \Psp\Crypto::open($escrowNow($kk), (string) $waltCompany, \Psp\Crypto::publicFromSecret((string) $waltCompany)) === null);
+        check('F06 delete: the other super admins are told, with the line about the company key',
+            count(array_filter($fxSent, static fn (array $m): bool => $m[0] === 'kx-vera@example.com')) === 1);
+
+        // Audit report: state of the company key and the deliberate limits.
+        $kxReport = \Psp\Repository\AuditReport::build(gmdate('Y-m-d', time() - 86400), gmdate('Y-m-d'), $kx);
+        check('F06 audit report: last change and state of the recovery key are listed',
+            $kxReport['settings']['company_key_changed_at'] !== '' && $kxReport['settings']['company_recovery_key'] === $E::RECOVERY_OK
+            && str_contains(\Psp\Repository\AuditReport::csv($kxReport), 'company_key_changed_at'));
+        $asUser($U::find((int) $kx['id']));
+        $auditHtml = \Psp\View::render('admin/audit', ['report' => $kxReport, 'checksum' => '']);
+        $asUser(null);
+        check('F06 audit report: the deliberate limits (decisions 0A and 3B) are explained',
+            str_contains($auditHtml, \Psp\Lang::t('audit.limits_title')) && str_contains($auditHtml, \Psp\Lang::t('audit.limit_backup_title'))
+            && str_contains($auditHtml, \Psp\Lang::t('audit.limit_recovery_title')));
+        $E::disable($kx);
+        check('F06 switching off: the recovery key and the notes about the key are deleted too',
+            \Psp\Settings::get('enterprise_recovery_public_key') === '' && \Psp\Settings::get('enterprise_recovery_key_copy') === ''
+            && \Psp\Settings::get('enterprise_recovery_secret_enc') === '' && \Psp\Settings::get('enterprise_key_rotated_at') === '');
+
         \Psp\Mailer::$sink = null;
     } finally {
         $dropAll();

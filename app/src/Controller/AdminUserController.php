@@ -219,6 +219,15 @@ final class AdminUserController extends Controller
             );
         }
         Users::delete($id);
+        // A super admin left: the company key is changed with the copy of
+        // the signed-in super admin (or marked as pending), see Enterprise::rotate().
+        if ($target['role'] === Users::ROLE_SUPERADMIN && Enterprise::enabled()) {
+            Enterprise::afterSuperadminLeft($this->user(), $target, ['user' => $this->user(), 'secret' => $this->secret()]);
+            EnterpriseController::mailSuperadminDeleted($this->user(), $target);
+            if (Enterprise::rotationPending() !== '') {
+                $this->back('/admin/users', 'warning', 'admin.users.deleted_key_pending', ['email' => $target['email']]);
+            }
+        }
         $this->back('/admin/users', 'success', 'admin.users.deleted', ['email' => $target['email']]);
     }
 
@@ -287,6 +296,12 @@ final class AdminUserController extends Controller
         $viewerIsSuper = $viewer['role'] === Users::ROLE_SUPERADMIN;
         if ($target['role'] === Users::ROLE_SUPERADMIN && (!$viewerIsSuper || count(Enterprise::superadmins()) <= 1)) {
             return 'admin.users.error_superadmin_delete';
+        }
+        // The last copy of the company key must not go with the account
+        // (same rule as for removing a super admin on the enterprise page).
+        if ($target['role'] === Users::ROLE_SUPERADMIN && Enterprise::enabled() && Enterprise::hasKey((int) $target['id'])
+            && Enterprise::keyHoldersExcept((int) $target['id']) < 1) {
+            return 'admin.users.error_superadmin_last_key';
         }
         // With the four-eyes principle, a super admin leaves through the
         // enterprise page ("remove", confirmed by a second super admin).

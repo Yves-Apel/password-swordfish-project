@@ -130,6 +130,8 @@ return [
     'mail.enterprise.done_recovery' => 'It was confirmed with the company recovery key instead of a second super admin.',
     'mail.enterprise.done_confirmed' => 'Confirmed by :name.',
     'mail.enterprise.done_more' => 'All changes are listed in the event log of the enterprise page.',
+    'mail.enterprise.done_key_rotated' => 'The company key was renewed automatically. Nothing changes for you; an old copy opens nothing new from now on.',
+    'mail.enterprise.done_key_pending' => 'The company key could not be renewed. Please renew it on the enterprise page (one click) if you have a copy.',
     'mail.enterprise.rescued_subject' => 'Your history has been rescued',
     'mail.enterprise.rescued_intro'   => ':name has rescued :count entries of your old history with the company key. They are sealed for your new password again and back in your history. Nobody saw the entries in the process.',
     'mail.enterprise.rescued_more'    => 'If you did not ask for this, please talk to your administrators.',

@@ -187,8 +187,26 @@ The only exception to rule 12, with permanent transparency
   again.
 - Switching on creates a company key pair. Its public key is the setting
   `enterprise_public_key`; its private key is sealed for every super admin
-  (`enterprise_keys`) and wrapped with the company recovery key
-  (`enterprise_recovery_enc`), which is shown once.
+  (`enterprise_keys`) and for the company recovery key, which is shown
+  once. Since 1.3.0 the recovery key unwraps a key pair of its own
+  (`enterprise_recovery_secret_enc`, `enterprise_recovery_public_key`), and
+  the company key is sealed for that pair (`enterprise_recovery_key_copy`),
+  so a change of the company key needs no input and the key in the safe
+  stays valid. Installations switched on earlier have the old form
+  (`enterprise_recovery_enc` wraps the company key directly); it is
+  converted the first time the key is entered (`Enterprise::recoveryState()`).
+- Change of the company key (`Enterprise::rotate()`, since 1.3.0):
+  automatically when a super admin leaves (removed, stepped down, account
+  deleted) and on request on the enterprise page. The signed-in super
+  admin's copy opens the current key in memory; a new pair is created and
+  every `key_escrow` copy, every `users.rescue_escrow`, the copies of the
+  active super admins (locked ones get none) and the recovery copy are
+  sealed for it in one transaction. A copy kept by someone who left
+  (e.g. in a backup) opens nothing sealed afterwards. If the acting super
+  admin has no copy, the change is marked as pending
+  (`enterprise_key_rotation_pending`) until a key holder carries it out.
+  Known limit: the users' key pairs stay, so escrow copies in an old
+  backup still give those users' keys (stated in the audit report).
 - Each user's private key is sealed with the company public key
   (`key_escrow`) when the account is activated (`Users::activate()`). One
   escrow copy opens all entries sealed for the user, so entries are not

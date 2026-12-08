@@ -199,41 +199,62 @@ $action = static function (string $a): string {
 <div class="card">
     <div class="card-title"><?= View::icon('shield') ?><h2><?= View::t('audit.enterprise_title') ?></h2></div>
     <p class="small"><?= View::t('audit.enterprise_intro') ?></p>
-    <h3 class="card-heading"><?= View::t('audit.enterprise_access') ?></h3>
-    <?php if ($r['enterprise_access'] === []): ?>
-        <p class="small muted"><?= View::t('audit.none') ?></p>
-    <?php else: ?>
-    <div class="table-wrap"><table class="table audit-table">
-        <thead><tr><th><?= View::t('audit.col_time') ?></th><th><?= View::t('audit.col_who') ?></th><th><?= View::t('admin.users.col_user') ?></th><th><?= View::t('audit.col_reason') ?></th><th><?= View::t('admin.users.col_status') ?></th></tr></thead>
-        <tbody>
-        <?php foreach ($r['enterprise_access'] as $a): ?>
-            <tr>
-                <td><?= View::date($a['created_at']) ?></td>
-                <td><?= View::e($a['requested_label']) ?><?php if (($a['decided_label'] ?? '') !== ''): ?><div class="small muted"><?= View::e($a['decided_label']) ?></div><?php endif; ?></td>
-                <td><?= View::e($a['target_label']) ?></td>
-                <td class="audit-detail"><?= View::e($a['reason']) ?></td>
-                <td><?= View::e($a['status']) ?><?php if (($a['opened_at'] ?? '') !== ''): ?><div class="small muted"><?= View::date($a['opened_at']) ?></div><?php endif; ?></td>
-            </tr>
-        <?php endforeach; ?>
-        </tbody>
-    </table></div>
+    <?php if ($r['settings']['enterprise']): ?>
+    <div class="card-section" id="enterprise-key">
+        <h3 class="card-heading"><?= View::t('audit.key_title') ?></h3>
+        <dl class="audit-facts">
+            <dt><?= View::t('audit.key_changed') ?></dt>
+            <dd><?= $r['settings']['company_key_changed_at'] !== '' ? View::date($r['settings']['company_key_changed_at']) : View::t('audit.key_never') ?><?php if ($r['settings']['company_key_pending'] !== ''): ?> · <?= View::tHtml('audit.key_pending', [], ['date' => View::date($r['settings']['company_key_pending'])]) ?><?php endif; ?></dd>
+            <dt><?= View::t('audit.key_recovery') ?></dt>
+            <dd><?= View::t('audit.key_recovery_' . $r['settings']['company_recovery_key']) ?></dd>
+        </dl>
+    </div>
+    <div class="card-section" id="enterprise-limits">
+        <h3 class="card-heading"><?= View::t('audit.limits_title') ?></h3>
+        <p class="small"><?= View::t('audit.limits_intro') ?></p>
+        <dl class="audit-facts">
+            <dt><?= View::t('audit.limit_backup_title') ?></dt><dd><?= View::t('audit.limit_backup_text') ?></dd>
+            <dt><?= View::t('audit.limit_recovery_title') ?></dt><dd><?= View::t('audit.limit_recovery_text') ?></dd>
+        </dl>
+    </div>
     <?php endif; ?>
-    <h3 class="card-heading"><?= View::t('audit.enterprise_events') ?></h3>
-    <?php if ($r['enterprise_events'] === []): ?>
-        <p class="small muted"><?= View::t('audit.none') ?></p>
-    <?php else: ?>
-    <div class="table-wrap"><table class="table audit-table">
-        <thead><tr><th><?= View::t('audit.col_time') ?></th><th><?= View::t('audit.col_who') ?></th><th><?= View::t('audit.col_event') ?></th></tr></thead>
-        <tbody>
-        <?php foreach ($r['enterprise_events'] as $e): ?>
-            <tr>
-                <td><?= View::date($e['created_at']) ?></td>
-                <td><?= View::e($e['actor_label']) ?></td>
-                <td class="audit-detail"><?= View::t('enterprise.event_' . $e['type'], ['detail' => $e['detail']]) ?></td>
-            </tr>
-        <?php endforeach; ?>
-        </tbody>
-    </table></div>
-    <?php endif; ?>
+    <div class="card-section">
+        <h3 class="card-heading"><?= View::t('audit.enterprise_access') ?></h3>
+        <?php if ($r['enterprise_access'] === []): ?>
+            <p class="small muted"><?= View::t('audit.none') ?></p>
+        <?php else: ?>
+        <div class="table-wrap"><table class="table audit-table">
+            <thead><tr><th><?= View::t('audit.col_time') ?></th><th><?= View::t('audit.col_who') ?></th><th><?= View::t('admin.users.col_user') ?></th><th><?= View::t('audit.col_reason') ?></th><th><?= View::t('admin.users.col_status') ?></th></tr></thead>
+            <tbody>
+            <?php foreach ($r['enterprise_access'] as $a): ?>
+                <tr>
+                    <td><?= View::date($a['created_at']) ?></td>
+                    <td><?= View::e($a['requested_label']) ?><?php if (($a['decided_label'] ?? '') !== ''): ?><div class="small muted"><?= View::e($a['decided_label']) ?></div><?php endif; ?></td>
+                    <td><?= View::e($a['target_label']) ?></td>
+                    <td class="audit-detail"><?= View::e($a['reason']) ?></td>
+                    <td><?= View::e($a['status']) ?><?php if (($a['opened_at'] ?? '') !== ''): ?><div class="small muted"><?= View::date($a['opened_at']) ?></div><?php endif; ?></td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table></div>
+        <?php endif; ?>
+        <h3 class="card-heading"><?= View::t('audit.enterprise_events') ?></h3>
+        <?php if ($r['enterprise_events'] === []): ?>
+            <p class="small muted"><?= View::t('audit.none') ?></p>
+        <?php else: ?>
+        <div class="table-wrap"><table class="table audit-table">
+            <thead><tr><th><?= View::t('audit.col_time') ?></th><th><?= View::t('audit.col_who') ?></th><th><?= View::t('audit.col_event') ?></th></tr></thead>
+            <tbody>
+            <?php foreach ($r['enterprise_events'] as $e): ?>
+                <tr>
+                    <td><?= View::date($e['created_at']) ?></td>
+                    <td><?= View::e($e['actor_label']) ?></td>
+                    <td class="audit-detail"><?= View::t('enterprise.event_' . $e['type'], ['detail' => $e['detail']]) ?></td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table></div>
+        <?php endif; ?>
+    </div>
 </div>
 <?php endif; ?>

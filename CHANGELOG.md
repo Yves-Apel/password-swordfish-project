@@ -5,6 +5,81 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] – 2026-12-08
+
+Enterprise mode: the company key is renewed when a super admin leaves.
+Nothing changes for installations without enterprise mode.
+
+### Security
+
+- **Change of the company key (finding F06 of the security review of
+  1.1.0).** Until now the company key pair stayed the same for ever. A
+  super admin who was removed and had kept a copy of their key row (e.g.
+  from a database backup) could, with their password and a later copy of
+  the database, decrypt every history offline and unnoticed – also of
+  accounts created after their removal. Now the company key is renewed
+  automatically when a super admin leaves (removed, role given up, account
+  deleted): every copy is sealed for a new key pair in one step, the old
+  pair is gone, and an old copy opens nothing sealed afterwards. The
+  enterprise page also has a button "Renew the company key now" (e.g. on
+  suspicion or after locking a super admin; locked super admins get no new
+  copy). If the acting super admin holds no copy, the page shows that a
+  renewal is pending until a super admin with a copy carries it out (one
+  click). The other super admins are told by mail.
+- **Known limit, explained in the audit report:** the key pairs of the
+  users stay the same. Someone who took a complete database backup before
+  leaving and later gets the current database can still read new entries
+  of the accounts that existed back then. Changing all user keys as well
+  would invalidate every user's personal recovery key; this effort is not
+  justified for a password generator.
+- **Company recovery key.** It now holds its own copy of the company key
+  and stays valid when the company key is renewed, without being entered.
+  Installations that switched the mode on before 1.3.0 convert it once:
+  the enterprise page asks for it (the key stays the same), or a new one
+  can be created. A super admin can create a new company recovery key
+  with their password at any time (e.g. when someone who left knew it);
+  the old one stops working and the other super admins get a mail. This
+  needs no second super admin, also with the four-eyes principle on, so
+  that a small company with one IT person left can still act; the audit
+  report explains this.
+- Deleting the account of a super admin is refused if it holds the last
+  copy of the company key (same rule as for removing a super admin).
+- Becoming super admin with the company recovery key now sends a mail to
+  the other super admins.
+
+### Changed
+
+- Enterprise page: new section "Company key" (last renewal, renew now,
+  state of the company recovery key, convert it, create a new one). The
+  confirmation for removing a super admin mentions the renewal and
+  suggests a new company recovery key if the person knew it. The hint for
+  the company recovery key in confirmations says plainly that it confirms
+  at once, without a second super admin.
+- Audit report (enterprise mode): last renewal of the company key, state
+  of the company recovery key and a short section "Deliberate limits of
+  the enterprise mode".
+- `docs/ARCHITECTURE.md` describes the change of the company key.
+- README screenshots taken with 1.3.0.
+- Changelog 1.2.0: "Pages" is a menu item of its own.
+- Tests: run.php 156 / 394 with database (new: the attack from the
+  security review must fail, and the known limit is recorded), parity 26,
+  smoke 57.
+
+### Database
+
+- No migration. New entries in the settings table only
+  (`enterprise_recovery_secret_enc`, `enterprise_recovery_public_key`,
+  `enterprise_recovery_key_copy`, `enterprise_key_rotated_at`,
+  `enterprise_key_rotation_pending`, `enterprise_key_rotation_pending_for`).
+  After the conversion or a renewal, an older version no longer accepts
+  the company recovery key; everything else keeps working.
+
+### Updating from 1.2.x
+
+Upload all folders except `config/` and `storage/`. In enterprise mode,
+open the enterprise page afterwards and convert the company recovery key
+once (section "Company key").
+
 ## [1.2.0] – 2026-12-07
 
 A security release: the findings of a thorough security review of 1.1.0
@@ -124,7 +199,7 @@ and the **installer asks for a code** from a file on the server.
 - Settings → E-mail (outgoing) and Mail commands show the servers
   read-only with instructions; a sender name form remains.
 - Privacy policy template: new cookie `psp_known`. **Existing
-  installations:** add it to your privacy policy page (Settings → Pages).
+  installations:** add it to your privacy policy page (menu Pages).
 - `config/config.example.php`, `docs/INSTALL.md`, README, `docs/ARCHITECTURE.md`
   describe the mail section, the installation code and the update.
 - README screenshots renewed with 1.2.0 (they still showed 1.0.0, e.g.

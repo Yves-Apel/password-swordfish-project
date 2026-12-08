@@ -29,12 +29,26 @@ use Psp\Settings;
  * Keys:
  * - A company key pair is created when the mode is switched on. Its public
  *   key is a setting; its private key is sealed for every super admin
- *   (enterprise_keys) and wrapped with the company recovery key (setting
- *   enterprise_recovery_enc), which is shown once.
+ *   (enterprise_keys) and for the company recovery key, which is shown
+ *   once (see "Company recovery key" below).
  * - Every user's private key is sealed with the company public key
  *   (key_escrow) when their account is activated; the notice is part of
  *   the invitation and the activation page. With it, all entries sealed
  *   for the user open.
+ * - Since 1.3.0 the company key pair is changed when a super admin leaves
+ *   (removed, stepped down, account deleted) and on request (rotate()):
+ *   every copy is sealed for a new pair, the old one is gone. A copy kept
+ *   by someone who left opens nothing sealed afterwards. Known limit: the
+ *   key pairs of the users stay, so escrow copies from an old backup still
+ *   give those users' keys (stated in the audit report).
+ *
+ * Company recovery key (since 1.3.0): it unwraps a key pair of its own
+ * (enterprise_recovery_secret_enc, enterprise_recovery_public_key), and the
+ * company private key is sealed for that pair (enterprise_recovery_key_copy),
+ * like for a super admin. So a change of the company key needs no input
+ * and the key in the safe stays valid. Installations switched on before
+ * 1.3.0 have the old form (enterprise_recovery_enc wraps the company key
+ * directly); it is converted the first time the key is entered.
  *
  * Opening a history always needs a reason and is logged (enterprise_access).
  * With the four-eyes principle a second super admin has to approve. An
@@ -69,6 +83,17 @@ final class Enterprise
     public const ACTIONS = [self::ACTION_FOUR_EYES_OFF, self::ACTION_REMOVE, self::ACTION_DISABLE];
     /** A request for such an action expires after this many hours. */
     public const ACTION_HOURS = 72;
+
+    /** State of the company recovery key, see recoveryState(). */
+    public const RECOVERY_OK = 'ok';
+    public const RECOVERY_LEGACY = 'legacy';
+    public const RECOVERY_MISSING = 'missing';
+
+    /** Settings of the company recovery key (1.3.0 form). */
+    private const RECOVERY_SETTINGS = ['enterprise_recovery_secret_enc', 'enterprise_recovery_public_key', 'enterprise_recovery_key_copy'];
+
+    /** Settings that describe the change of the company key. */
+    private const ROTATION_SETTINGS = ['enterprise_key_rotated_at', 'enterprise_key_rotation_pending', 'enterprise_key_rotation_pending_for'];
 
     public static function enabled(): bool
     {
@@ -128,7 +153,10 @@ final class Enterprise
             $db->run('UPDATE {users} SET rescue_escrow = NULL, rescue_since = NULL');
             $db->run('UPDATE {users} SET enterprise_ack_at = NULL');
             Settings::set('enterprise_public_key', $companyPublic);
-            Settings::set('enterprise_recovery_enc', Crypto::wrapWithRecovery($companySecret, $recovery));
+            self::storeRecovery($companySecret, $recovery);
+            foreach (self::ROTATION_SETTINGS as $name) {
+                Settings::set($name, '');
+            }
             Settings::set('enterprise_four_eyes', '0');
             Settings::set('enterprise_since', $now);
             Settings::set('enterprise', '1');
@@ -162,7 +190,7 @@ final class Enterprise
             foreach (['enterprise', 'enterprise_four_eyes'] as $name) {
                 Settings::set($name, '0');
             }
-            foreach (['enterprise_public_key', 'enterprise_recovery_enc', 'enterprise_since'] as $name) {
+            foreach (['enterprise_public_key', 'enterprise_recovery_enc', 'enterprise_since', ...self::RECOVERY_SETTINGS, ...self::ROTATION_SETTINGS] as $name) {
                 Settings::set($name, '');
             }
             self::event('disabled', $actor);
@@ -171,25 +199,314 @@ final class Enterprise
 
     /**
      * Restores access with the company recovery key: the admin becomes a
-     * super admin. False if the key does not match.
+     * super admin. False if the key does not match. A key in the form from
+     * before 1.3.0 is converted on the way.
      *
      * @param array<string, mixed> $admin
      */
     public static function recover(array $admin, string $recoveryKey): bool
     {
-        if (!self::enabled()) {
+        $companySecret = self::companySecretFromRecovery($recoveryKey);
+        if ($companySecret === null) {
             return false;
         }
-        $companySecret = Crypto::unwrapWithRecovery($recoveryKey, Settings::get('enterprise_recovery_enc'));
-        if ($companySecret === null || Crypto::publicFromSecret($companySecret) !== self::publicKey()) {
-            return false;
-        }
-        Database::get()->transaction(function () use ($admin, $companySecret): void {
+        Database::get()->transaction(function () use ($admin, $companySecret, $recoveryKey): void {
+            self::convertIfLegacy($companySecret, $recoveryKey, $admin);
             self::grantKey($admin, $companySecret);
             self::event('recovered', $admin);
         });
         sodium_memzero($companySecret);
         return true;
+    }
+
+    // ------------------------------------------------------------------
+    // Company recovery key
+
+    /**
+     * RECOVERY_OK: the key holds its own copy of the company key, which
+     * follows every change of the company key. RECOVERY_LEGACY: the form
+     * from before 1.3.0 (it opens the company key directly); converted the
+     * first time the key is entered. RECOVERY_MISSING: there is no valid
+     * company recovery key (a new one has to be created).
+     */
+    public static function recoveryState(): string
+    {
+        foreach (self::RECOVERY_SETTINGS as $name) {
+            if (Settings::get($name) === '') {
+                return Settings::get('enterprise_recovery_enc') !== '' ? self::RECOVERY_LEGACY : self::RECOVERY_MISSING;
+            }
+        }
+        return self::RECOVERY_OK;
+    }
+
+    /** True when the company recovery key is right (for confirming without a second super admin). */
+    public static function recoveryKeyValid(string $recoveryKey): bool
+    {
+        $companySecret = self::companySecretFromRecovery($recoveryKey);
+        if ($companySecret === null) {
+            return false;
+        }
+        sodium_memzero($companySecret);
+        return true;
+    }
+
+    /**
+     * Creates a new company recovery key (shown once). The old one stops
+     * working at once. Needs a super admin who holds a copy of the company
+     * key. Returns the new key, or null without a copy.
+     *
+     * @param array<string, mixed> $actor
+     */
+    public static function newRecoveryKey(array $actor, string $actorSecret): ?string
+    {
+        $companySecret = self::companySecret($actor, $actorSecret);
+        if ($companySecret === null) {
+            return null;
+        }
+        $recovery = Crypto::newRecoveryKey();
+        Database::get()->transaction(function () use ($actor, $companySecret, $recovery): void {
+            self::storeRecovery($companySecret, $recovery);
+            self::event('recovery_key_new', $actor);
+            AdminLog::add($actor, 'enterprise_recovery_key_new');
+        });
+        sodium_memzero($companySecret);
+        return $recovery;
+    }
+
+    /**
+     * Converts a company recovery key from before 1.3.0 into the new form
+     * (the same key stays valid). Returns null or an error key.
+     *
+     * @param array<string, mixed> $actor
+     */
+    public static function convertRecovery(array $actor, string $recoveryKey): ?string
+    {
+        if (self::recoveryState() !== self::RECOVERY_LEGACY) {
+            return 'enterprise.error_recovery_converted';
+        }
+        $companySecret = self::companySecretFromRecovery($recoveryKey);
+        if ($companySecret === null) {
+            return 'enterprise.error_recovery';
+        }
+        Database::get()->transaction(function () use ($actor, $companySecret, $recoveryKey): void {
+            self::convertIfLegacy($companySecret, $recoveryKey, $actor);
+        });
+        sodium_memzero($companySecret);
+        return null;
+    }
+
+    /** The company private key, opened with the company recovery key (both forms); null if it does not match. */
+    private static function companySecretFromRecovery(string $recoveryKey): ?string
+    {
+        if (trim($recoveryKey) === '' || !self::enabled()) {
+            return null;
+        }
+        if (self::recoveryState() === self::RECOVERY_OK) {
+            $own = Crypto::unwrapWithRecovery($recoveryKey, Settings::get('enterprise_recovery_secret_enc'));
+            if ($own === null) {
+                return null;
+            }
+            $companySecret = Crypto::open(Settings::get('enterprise_recovery_key_copy'), $own, Settings::get('enterprise_recovery_public_key'));
+            sodium_memzero($own);
+        } else {
+            $companySecret = Crypto::unwrapWithRecovery($recoveryKey, Settings::get('enterprise_recovery_enc'));
+        }
+        if ($companySecret === null) {
+            return null;
+        }
+        if (Crypto::publicFromSecret($companySecret) !== self::publicKey()) {
+            sodium_memzero($companySecret);
+            return null;
+        }
+        return $companySecret;
+    }
+
+    /**
+     * Stores the company recovery key in the 1.3.0 form: a key pair of its
+     * own, wrapped with the recovery key, and a copy of the company key
+     * sealed for that pair. The old form is removed.
+     */
+    private static function storeRecovery(string $companySecret, string $recoveryKey): void
+    {
+        $pair = sodium_crypto_box_keypair();
+        $own = sodium_crypto_box_secretkey($pair);
+        $ownPublic = base64_encode(sodium_crypto_box_publickey($pair));
+        Settings::set('enterprise_recovery_secret_enc', Crypto::wrapWithRecovery($own, $recoveryKey));
+        Settings::set('enterprise_recovery_public_key', $ownPublic);
+        Settings::set('enterprise_recovery_key_copy', Crypto::seal($companySecret, $ownPublic));
+        Settings::set('enterprise_recovery_enc', '');
+        sodium_memzero($own);
+        sodium_memzero($pair);
+    }
+
+    /** @param array<string, mixed> $actor */
+    private static function convertIfLegacy(string $companySecret, string $recoveryKey, array $actor): void
+    {
+        if (self::recoveryState() === self::RECOVERY_LEGACY) {
+            self::storeRecovery($companySecret, $recoveryKey);
+            self::event('recovery_key_converted', $actor);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Changing the company key (F06 of the security test of 1.1.0)
+
+    /**
+     * Changes the company key pair. Every escrow copy, every copy kept for
+     * a rescue, the copies of the remaining super admins and the copy for
+     * the company recovery key are sealed for a new pair in one
+     * transaction; the old pair is gone afterwards. Who left with an old
+     * copy opens nothing that is sealed for the company from now on.
+     *
+     * New copies get the active super admins who hold one now; a locked
+     * super admin gets none (so "lock, then change the key" really shuts
+     * someone out). With fewer than two key holders the four-eyes principle
+     * is switched off, like when a super admin is removed.
+     *
+     * Returns null or an error key; on an error the change is marked as
+     * pending (see rotationPending()).
+     *
+     * @param array<string, mixed> $actor who caused it (for the logs)
+     * @param array{user: array<string, mixed>, secret: string}|null $holder a super admin with a copy of the current company key (the signed-in user)
+     * @param string $after label of the super admin who left ('' when asked for directly)
+     */
+    public static function rotate(array $actor, ?array $holder, string $after = ''): ?string
+    {
+        if (!self::enabled()) {
+            return 'enterprise.error_request';
+        }
+        return self::rotateWith($actor, self::holderSecret($holder), $after);
+    }
+
+    /** The company private key from the copy of $holder; null without one. */
+    private static function holderSecret(?array $holder): ?string
+    {
+        return $holder !== null ? self::companySecret($holder['user'], $holder['secret']) : null;
+    }
+
+    /**
+     * rotate() with the current company private key already opened (it is
+     * wiped afterwards); null marks the change as pending.
+     *
+     * @param array<string, mixed> $actor
+     */
+    private static function rotateWith(array $actor, ?string $old, string $after): ?string
+    {
+        if ($old === null) {
+            self::markRotationPending($actor, $after);
+            return 'enterprise.error_rotate_no_key';
+        }
+        $oldPublic = self::publicKey();
+        $pair = sodium_crypto_box_keypair();
+        $new = sodium_crypto_box_secretkey($pair);
+        $newPublic = base64_encode(sodium_crypto_box_publickey($pair));
+        $reseal = static function (string $cipher) use ($old, $oldPublic, $newPublic): string {
+            $plain = Crypto::open($cipher, $old, $oldPublic);
+            if ($plain === null) {
+                throw new \RuntimeException('A copy does not open with the company key.');
+            }
+            $sealed = Crypto::seal($plain, $newPublic);
+            sodium_memzero($plain);
+            return $sealed;
+        };
+        try {
+            Database::get()->transaction(function (Database $db) use ($actor, $after, $new, $newPublic, $reseal): void {
+                $users = 0;
+                foreach ($db->all('SELECT user_id, secret_enc FROM {key_escrow}') as $row) {
+                    $db->update('key_escrow', ['secret_enc' => $reseal((string) $row['secret_enc'])], ['user_id' => (int) $row['user_id']]);
+                    $users++;
+                }
+                foreach ($db->all('SELECT id, rescue_escrow FROM {users} WHERE rescue_escrow IS NOT NULL') as $row) {
+                    $db->update('users', ['rescue_escrow' => $reseal((string) $row['rescue_escrow'])], ['id' => (int) $row['id']]);
+                }
+                $holders = $db->all(
+                    "SELECT u.id, u.public_key FROM {enterprise_keys} k JOIN {users} u ON u.id = k.user_id
+                     WHERE u.role = 'superadmin' AND u.status = 'active'",
+                );
+                $db->run('DELETE FROM {enterprise_keys}');
+                foreach ($holders as $h) {
+                    $db->insert('enterprise_keys', [
+                        'user_id'    => (int) $h['id'],
+                        'secret_enc' => Crypto::seal($new, (string) $h['public_key']),
+                        'created_at' => Users::now(),
+                    ]);
+                }
+                if (self::recoveryState() === self::RECOVERY_OK) {
+                    Settings::set('enterprise_recovery_key_copy', Crypto::seal($new, Settings::get('enterprise_recovery_public_key')));
+                } else {
+                    // The form from before 1.3.0 opens only the old key: a new
+                    // company recovery key has to be created (shown on the page).
+                    Settings::set('enterprise_recovery_enc', '');
+                }
+                Settings::set('enterprise_public_key', $newPublic);
+                Settings::set('enterprise_key_rotated_at', Users::now());
+                Settings::set('enterprise_key_rotation_pending', '');
+                Settings::set('enterprise_key_rotation_pending_for', '');
+                if (count($holders) < 2) {
+                    Settings::set('enterprise_four_eyes', '0');
+                }
+                // Event text: after whom, or how many accounts were sealed anew.
+                self::event($after !== '' ? 'key_rotated_after' : 'key_rotated', $actor, $after !== '' ? $after : (string) $users);
+                AdminLog::add($actor, 'enterprise_key_rotated', null, $after !== '' ? $after : (string) $users);
+            });
+        } catch (\RuntimeException) {
+            Settings::reset();
+            self::markRotationPending($actor, $after);
+            return 'enterprise.error_rotate_broken';
+        } finally {
+            sodium_memzero($old);
+            sodium_memzero($new);
+            sodium_memzero($pair);
+        }
+        return null;
+    }
+
+    /**
+     * Notes that the company key should be changed but could not be (the
+     * one who acted holds no copy). Shown on the enterprise page until a
+     * super admin with a copy changes it.
+     *
+     * @param array<string, mixed> $actor
+     */
+    public static function markRotationPending(array $actor, string $after): void
+    {
+        if (Settings::get('enterprise_key_rotation_pending') === '') {
+            Settings::set('enterprise_key_rotation_pending', Users::now());
+        }
+        if ($after !== '') {
+            $list = array_filter(explode("\n", Settings::get('enterprise_key_rotation_pending_for')));
+            $list[] = $after;
+            Settings::set('enterprise_key_rotation_pending_for', mb_substr(implode("\n", array_unique($list)), 0, 1000));
+        }
+        self::event('key_rotation_pending', $actor, $after);
+    }
+
+    /** Since when a change of the company key is pending; '' if none. */
+    public static function rotationPending(): string
+    {
+        return self::enabled() ? Settings::get('enterprise_key_rotation_pending') : '';
+    }
+
+    /** @return list<string> labels of the super admins who left since then */
+    public static function rotationPendingFor(): array
+    {
+        return array_values(array_filter(explode("\n", Settings::get('enterprise_key_rotation_pending_for'))));
+    }
+
+    /**
+     * After a super admin left: changes the company key with the copy of
+     * the signed-in super admin, or marks the change as pending.
+     *
+     * @param array<string, mixed> $actor
+     * @param array<string, mixed> $left
+     * @param array{user: array<string, mixed>, secret: string}|null $holder
+     */
+    public static function afterSuperadminLeft(array $actor, array $left, ?array $holder): ?string
+    {
+        if (!self::enabled()) {
+            return null;
+        }
+        return self::rotateWith($actor, self::holderSecret($holder), self::label($left));
     }
 
     // ------------------------------------------------------------------
@@ -274,17 +591,23 @@ final class Enterprise
 
     /**
      * Makes a super admin an admin again. The last super admin with a key
-     * cannot be removed.
+     * cannot be removed. Afterwards the company key is changed with the
+     * copy of $holder (the signed-in super admin), or the change is marked
+     * as pending (see rotate()); the removal stands either way.
      *
      * @param array<string, mixed> $actor
      * @param array<string, mixed> $target
+     * @param array{user: array<string, mixed>, secret: string}|null $holder
      */
-    public static function removeSuperadmin(array $actor, array $target): ?string
+    public static function removeSuperadmin(array $actor, array $target, ?array $holder = null): ?string
     {
         $error = self::removeBlocker($actor, $target);
         if ($error !== null) {
             return $error;
         }
+        // Opened before the removal: a super admin who steps down changes
+        // the key with the own copy, which the removal deletes.
+        $companySecret = self::holderSecret($holder);
         $db = Database::get();
         $db->transaction(function (Database $db) use ($actor, $target): void {
             $db->run('DELETE FROM {enterprise_keys} WHERE user_id = ?', [(int) $target['id']]);
@@ -295,6 +618,7 @@ final class Enterprise
             $self = (int) $target['id'] === (int) $actor['id'];
             self::event($self ? 'superadmin_stepped_down' : 'superadmin_removed', $actor, self::label($target));
         });
+        self::rotateWith($actor, $companySecret, self::label($target));
         return null;
     }
 
@@ -316,15 +640,20 @@ final class Enterprise
         if (!$self && !self::hasKey((int) $actor['id'])) {
             return 'enterprise.error_no_key';
         }
-        $remaining = (int) Database::get()->value(
-            "SELECT COUNT(*) FROM {enterprise_keys} k JOIN {users} u ON u.id = k.user_id
-             WHERE u.role = 'superadmin' AND u.status = 'active' AND u.id <> ?",
-            [(int) $target['id']],
-        );
-        if ($remaining < 1) {
+        if (self::keyHoldersExcept((int) $target['id']) < 1) {
             return 'enterprise.error_last_key';
         }
         return null;
+    }
+
+    /** Active super admins other than $userId who hold a copy of the company key. */
+    public static function keyHoldersExcept(int $userId): int
+    {
+        return (int) Database::get()->value(
+            "SELECT COUNT(*) FROM {enterprise_keys} k JOIN {users} u ON u.id = k.user_id
+             WHERE u.role = 'superadmin' AND u.status = 'active' AND u.id <> ?",
+            [$userId],
+        );
     }
 
     /** True when the user holds a copy of the company key. */
@@ -395,12 +724,13 @@ final class Enterprise
 
     /**
      * Confirms or rejects a request. Only another super admin who holds a
-     * key may decide; on confirmation the action is carried out at once.
+     * key may decide; on confirmation the action is carried out at once
+     * (a change of the company key uses the decider's copy, $actorSecret).
      * Returns null or an error key.
      *
      * @param array<string, mixed> $actor
      */
-    public static function decideAction(array $actor, int $id, bool $approve): ?string
+    public static function decideAction(array $actor, int $id, bool $approve, ?string $actorSecret = null): ?string
     {
         self::expireActions();
         $row = self::action($id);
@@ -418,7 +748,7 @@ final class Enterprise
             return 'enterprise.error_request';
         }
         if ($approve) {
-            $error = self::execute($requester, $row);
+            $error = self::execute($requester, $row, $actorSecret !== null ? ['user' => $actor, 'secret' => $actorSecret] : null);
             if ($error !== null) {
                 return $error;
             }
@@ -444,19 +774,21 @@ final class Enterprise
 
     /**
      * Carries out a protected action in the name of the super admin who
-     * asked for it.
+     * asked for it. $holder: the signed-in super admin, whose copy of the
+     * company key is used when the key has to be changed.
      *
      * @param array<string, mixed> $actor
      * @param array{type: string, target_id: int|string|null} $action
+     * @param array{user: array<string, mixed>, secret: string}|null $holder
      */
-    public static function execute(array $actor, array $action): ?string
+    public static function execute(array $actor, array $action, ?array $holder = null): ?string
     {
         switch ($action['type']) {
             case self::ACTION_FOUR_EYES_OFF:
                 return self::setFourEyes($actor, false);
             case self::ACTION_REMOVE:
                 $target = $action['target_id'] !== null ? Users::find((int) $action['target_id']) : null;
-                return $target === null ? 'enterprise.error_request' : self::removeSuperadmin($actor, $target);
+                return $target === null ? 'enterprise.error_request' : self::removeSuperadmin($actor, $target, $holder);
             case self::ACTION_DISABLE:
                 if (!self::hasKey((int) $actor['id']) && self::keyHolders() > 0) {
                     return 'enterprise.error_no_key';
@@ -469,37 +801,27 @@ final class Enterprise
 
     /**
      * Carries out a protected action at once, confirmed with the company
-     * recovery key instead of a second super admin (no one else can, or
-     * no one else is there). Logged as such.
+     * recovery key instead of a second super admin (e.g. no one else is
+     * there). Logged as such. A key in the form from before 1.3.0 is
+     * converted on the way.
      *
      * @param array<string, mixed> $actor
      * @param array<string, mixed>|null $target
      */
-    public static function executeWithRecoveryKey(array $actor, string $type, ?array $target, string $recoveryKey): ?string
+    public static function executeWithRecoveryKey(array $actor, string $type, ?array $target, string $recoveryKey, ?string $actorSecret = null): ?string
     {
-        if (!self::recoveryKeyValid($recoveryKey)) {
+        $companySecret = self::companySecretFromRecovery($recoveryKey);
+        if ($companySecret === null) {
             return 'enterprise.error_recovery';
         }
-        $error = self::execute($actor, ['type' => $type, 'target_id' => $target['id'] ?? null]);
+        self::convertIfLegacy($companySecret, $recoveryKey, $actor);
+        sodium_memzero($companySecret);
+        $error = self::execute($actor, ['type' => $type, 'target_id' => $target['id'] ?? null],
+            $actorSecret !== null ? ['user' => $actor, 'secret' => $actorSecret] : null);
         if ($error === null) {
             self::event('action_recovery_key', $actor, $target !== null ? self::label($target) : '');
         }
         return $error;
-    }
-
-    /** True when the company recovery key is right (for confirming without a second super admin). */
-    public static function recoveryKeyValid(string $recoveryKey): bool
-    {
-        if (trim($recoveryKey) === '' || !self::enabled()) {
-            return false;
-        }
-        $companySecret = Crypto::unwrapWithRecovery($recoveryKey, Settings::get('enterprise_recovery_enc'));
-        if ($companySecret === null) {
-            return false;
-        }
-        $ok = Crypto::publicFromSecret($companySecret) === self::publicKey();
-        sodium_memzero($companySecret);
-        return $ok;
     }
 
     /** Super admins that hold a key (and can sign in). */

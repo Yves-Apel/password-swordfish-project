@@ -83,6 +83,10 @@ final class EnterpriseController extends Controller
             'fourEyes'    => Enterprise::fourEyes(),
             'keyHolders'  => Enterprise::keyHolders(),
             'actions'     => Enterprise::enabled() ? Enterprise::pendingActions() : [],
+            'rotationPending'    => Enterprise::rotationPending(),
+            'rotationPendingFor' => Enterprise::rotationPendingFor(),
+            'keyRotatedAt'       => \Psp\Settings::get('enterprise_key_rotated_at'),
+            'recoveryState'      => Enterprise::enabled() ? Enterprise::recoveryState() : Enterprise::RECOVERY_OK,
         ]);
     }
 
@@ -127,7 +131,7 @@ final class EnterpriseController extends Controller
         $recoveryKey = Request::post('company_recovery_key');
         if (Enterprise::actionsNeedApproval()) {
             if ($recoveryKey !== '') {
-                $error = Enterprise::executeWithRecoveryKey($me, $type, $target, $recoveryKey);
+                $error = Enterprise::executeWithRecoveryKey($me, $type, $target, $recoveryKey, $this->secret());
                 if ($error !== null) {
                     $this->back(self::BACK . $anchor, 'error', $error);
                 }
@@ -143,7 +147,7 @@ final class EnterpriseController extends Controller
             $this->mailActionRequest($me, Enterprise::action($id) ?? []);
             $this->back(self::BACK . '#actions', 'success', 'enterprise.action_requested');
         }
-        $error = Enterprise::execute($me, ['type' => $type, 'target_id' => $target['id'] ?? null]);
+        $error = Enterprise::execute($me, ['type' => $type, 'target_id' => $target['id'] ?? null], $this->holder());
         if ($error !== null) {
             $this->back(self::BACK . $anchor, 'error', $error);
         }
@@ -162,11 +166,76 @@ final class EnterpriseController extends Controller
             $this->mailAll('disabled');
             $this->back(self::BACK, 'success', 'enterprise.disabled_done');
         }
-        $this->mailActionDone($actor, $type, $target, $how);
-        match ($type) {
-            Enterprise::ACTION_FOUR_EYES_OFF => $this->back(self::BACK . '#four-eyes', 'success', 'enterprise.four_eyes_off_done'),
-            default => $this->back(self::BACK . '#superadmins', 'success', 'enterprise.superadmin_removed', ['name' => $target !== null ? Enterprise::label($target) : '']),
-        };
+        if ($type === Enterprise::ACTION_FOUR_EYES_OFF) {
+            self::mailActionDone($actor, $type, $target, $how);
+            $this->back(self::BACK . '#four-eyes', 'success', 'enterprise.four_eyes_off_done');
+        }
+        $key = self::keyState();
+        self::mailActionDone($actor, $type, $target, $how, null, $key);
+        $this->back(self::BACK . '#superadmins', $key === 'pending' ? 'warning' : 'success',
+            'enterprise.superadmin_removed_' . $key, ['name' => $target !== null ? Enterprise::label($target) : '']);
+    }
+
+    /** 'rotated' or 'pending': whether the company key could be changed just now. */
+    private static function keyState(): string
+    {
+        return Enterprise::rotationPending() !== '' ? 'pending' : 'rotated';
+    }
+
+    /**
+     * The signed-in super admin with the unlocked private key, whose copy
+     * of the company key is used when the key is changed.
+     *
+     * @return array{user: array<string, mixed>, secret: string}
+     */
+    private function holder(): array
+    {
+        return ['user' => $this->user(), 'secret' => $this->secret()];
+    }
+
+    /**
+     * Changes the company key at once (e.g. on suspicion or after a lock):
+     * every copy is sealed for a new key pair. Old copies, also those in
+     * backups, open nothing sealed from now on.
+     */
+    public function rotate(): void
+    {
+        $me = $this->requireSuperadmin();
+        $error = Enterprise::rotate($me, $this->holder());
+        if ($error !== null) {
+            $this->back(self::BACK . '#company-key', 'error', $error);
+        }
+        self::mailActionDone($me, 'key_rotated', null, 'direct');
+        $this->back(self::BACK . '#company-key', 'success', 'enterprise.key_rotated_done');
+    }
+
+    /**
+     * Creates a new company recovery key (shown once); the old one stops
+     * working. Needs the current password. No second super admin needed,
+     * also with the four-eyes principle (decision 3B for 1.3.0: a small
+     * company may have only one person left who can act); the others are
+     * told by mail at once.
+     */
+    public function newRecoveryKey(): void
+    {
+        $me = $this->requireSuperadmin();
+        $this->checkCurrentPassword(self::BACK . '#company-key', 'password', 'enterprise.error_password');
+        $recovery = Enterprise::newRecoveryKey($me, $this->secret());
+        if ($recovery === null) {
+            $this->back(self::BACK . '#company-key', 'error', 'enterprise.error_no_key');
+        }
+        self::mailActionDone($me, 'recovery_key_new', null, 'direct');
+        $this->page('admin/enterprise-recovery', ['title' => 'enterprise.title', 'recovery' => $recovery, 'renewed' => true]);
+    }
+
+    /** Converts a company recovery key from before 1.3.0 (entered once; the key stays the same). */
+    public function convertRecovery(): void
+    {
+        $me = $this->requireSuperadmin();
+        $error = Enterprise::convertRecovery($me, Request::post('recovery_key'));
+        $error === null
+            ? $this->back(self::BACK . '#company-key', 'success', 'enterprise.recovery_converted')
+            : $this->back(self::BACK . '#company-key', 'error', $error);
     }
 
     /** Confirms a request of another super admin (four-eyes principle). */
@@ -174,7 +243,7 @@ final class EnterpriseController extends Controller
     {
         $me = $this->requireSuperadmin();
         $row = Enterprise::action($id);
-        $error = Enterprise::decideAction($me, $id, true);
+        $error = Enterprise::decideAction($me, $id, true, $this->secret());
         if ($error !== null) {
             $this->back(self::BACK . '#actions', 'error', $error);
         }
@@ -185,8 +254,12 @@ final class EnterpriseController extends Controller
         if ($row !== null) {
             $requester = $row['requested_by'] !== null ? Users::find((int) $row['requested_by']) : null;
             $target = $row['target_id'] !== null ? Users::find((int) $row['target_id']) : null;
+            $key = $row['type'] === Enterprise::ACTION_REMOVE ? self::keyState() : '';
             if ($requester !== null) {
-                $this->mailActionDone($requester, (string) $row['type'], $target, 'confirmed', $me);
+                self::mailActionDone($requester, (string) $row['type'], $target, 'confirmed', $me, $key);
+            }
+            if ($key === 'pending') {
+                $this->back(self::BACK . '#company-key', 'warning', 'enterprise.action_confirmed_key_pending');
             }
         }
         $this->back(self::BACK . '#actions', 'success', 'enterprise.action_confirmed');
@@ -202,9 +275,13 @@ final class EnterpriseController extends Controller
 
     public function recover(): void
     {
-        Enterprise::recover($this->user(), Request::post('recovery_key'))
-            ? $this->back(self::BACK, 'success', 'enterprise.recovered')
-            : $this->back(self::BACK, 'error', 'enterprise.error_recovery');
+        $me = $this->user();
+        if (!Enterprise::recover($me, Request::post('recovery_key'))) {
+            $this->back(self::BACK, 'error', 'enterprise.error_recovery');
+        }
+        // The other super admins learn about it (the key in the safe was used).
+        self::mailActionDone($me, 'recovered', null, 'direct');
+        $this->back(self::BACK, 'success', 'enterprise.recovered');
     }
 
     public function addSuperadmin(): void
@@ -226,11 +303,11 @@ final class EnterpriseController extends Controller
         $target = Users::find($id) ?? ErrorController::show(404);
         // Giving up the own role needs no confirmation (only a remaining key holder).
         if ((int) $target['id'] === (int) $me['id']) {
-            $error = Enterprise::removeSuperadmin($me, $target);
+            $error = Enterprise::removeSuperadmin($me, $target, $this->holder());
             if ($error !== null) {
                 $this->back(self::BACK . '#superadmins', 'error', $error);
             }
-            $this->mailActionDone($me, Enterprise::ACTION_REMOVE, $target, 'self');
+            self::mailActionDone($me, Enterprise::ACTION_REMOVE, $target, 'self', null, self::keyState());
             $this->back('/admin/users', 'success', 'enterprise.stepped_down');
         }
         $error = Enterprise::removeBlocker($me, $target);
@@ -249,7 +326,7 @@ final class EnterpriseController extends Controller
             if ($error !== null) {
                 $this->back(self::BACK . '#four-eyes', 'error', $error);
             }
-            $this->mailActionDone($me, 'four_eyes_on', null, 'direct');
+            self::mailActionDone($me, 'four_eyes_on', null, 'direct');
             $this->back(self::BACK . '#four-eyes', 'success', 'enterprise.four_eyes_on_done');
         }
         if (!Enterprise::fourEyes()) {
@@ -403,14 +480,28 @@ final class EnterpriseController extends Controller
     }
 
     /**
+     * After a super admin account was deleted (Admin → Users): the company
+     * key was changed or the change is pending; the other super admins
+     * are told.
+     *
+     * @param array<string, mixed> $actor
+     * @param array<string, mixed> $deleted
+     */
+    public static function mailSuperadminDeleted(array $actor, array $deleted): void
+    {
+        self::mailActionDone($actor, 'superadmin_deleted', $deleted, 'direct', null, self::keyState());
+    }
+
+    /**
      * Tells the other super admins that a protected action was carried out
-     * ($how: direct, recovery, confirmed, self).
+     * ($how: direct, recovery, confirmed, self). $key: 'rotated' or
+     * 'pending' adds a line about the change of the company key.
      *
      * @param array<string, mixed> $actor
      * @param array<string, mixed>|null $target
      * @param array<string, mixed>|null $confirmer
      */
-    private function mailActionDone(array $actor, string $type, ?array $target, string $how, ?array $confirmer = null): void
+    private static function mailActionDone(array $actor, string $type, ?array $target, string $how, ?array $confirmer = null, string $key = ''): void
     {
         foreach (Enterprise::superadmins() as $admin) {
             if ((int) $admin['id'] === (int) $actor['id'] || ($confirmer !== null && (int) $admin['id'] === (int) $confirmer['id'])
@@ -427,6 +518,9 @@ final class EnterpriseController extends Controller
                 'confirmed' => Lang::t('mail.enterprise.done_confirmed', ['name' => $confirmer !== null ? Enterprise::label($confirmer) : ''], $lang),
                 default     => Lang::t('mail.enterprise.done_more', [], $lang),
             };
+            if ($key !== '') {
+                $paragraphs[] = Lang::t('mail.enterprise.done_key_' . $key, [], $lang);
+            }
             Mailer::send((string) $admin['email'], Lang::t('mail.enterprise.done_subject', [], $lang), $paragraphs, [
                 'button' => [Lang::t('mail.enterprise.action_button', [], $lang), Url::to('/admin/enterprise', [], true) . '#events'],
             ]);

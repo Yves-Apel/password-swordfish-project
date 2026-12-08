@@ -130,6 +130,8 @@ return [
     'mail.enterprise.done_recovery' => 'Bestätigt wurde mit dem Firmen-Wiederherstellungs-Schlüssel statt durch einen zweiten Super-Admin.',
     'mail.enterprise.done_confirmed' => 'Bestätigt von :name.',
     'mail.enterprise.done_more' => 'Alle Änderungen stehen im Ereignisprotokoll der Enterprise-Seite.',
+    'mail.enterprise.done_key_rotated' => 'Der Firmen-Schlüssel wurde dabei automatisch erneuert. Für dich ändert sich nichts; eine alte Kopie öffnet ab jetzt nichts Neues mehr.',
+    'mail.enterprise.done_key_pending' => 'Der Firmen-Schlüssel konnte dabei nicht erneuert werden. Bitte erneuere ihn auf der Enterprise-Seite (ein Klick), wenn du eine Kopie hast.',
     'mail.enterprise.rescued_subject' => 'Dein Verlauf wurde gerettet',
     'mail.enterprise.rescued_intro'   => ':name hat :count Einträge deines alten Verlaufs mit dem Firmenschlüssel gerettet. Sie sind wieder für dein neues Passwort versiegelt und in deiner Historie. Dabei hat niemand die Einträge gesehen.',
     'mail.enterprise.rescued_more'    => 'Wenn du nicht darum gebeten hast, sprich bitte mit deinen Administratoren.',
