@@ -22,7 +22,7 @@ $signedIn = Auth::user() !== null;
 
 // Component, licence, link. Names and licences are not translated.
 $components = [
-    ['PHPMailer' . ($signedIn ? ' 7.5.0' : ''), 'LGPL 2.1', 'https://github.com/PHPMailer/PHPMailer'],
+    ['PHPMailer' . ($signedIn ? ' 7.5.3' : ''), 'LGPL 2.1', 'https://github.com/PHPMailer/PHPMailer'],
     ['Roboto, Roboto Mono', 'SIL Open Font License 1.1', 'https://github.com/googlefonts/roboto-classic'],
     ['Material Symbols', 'Apache License 2.0', 'https://github.com/google/material-design-icons'],
     ['EFF Large Wordlist – Electronic Frontier Foundation', 'CC BY 3.0 US', 'https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases'],

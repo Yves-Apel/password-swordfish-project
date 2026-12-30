@@ -43,6 +43,30 @@
     els.error.hidden = false;
   }
 
+  /**
+   * Colours upper case, digits and symbols like the main password of the
+   * generator (no innerHTML). UUIDs stay plain text.
+   */
+  function renderPassword(target, pw, mode) {
+    var sets = window.PspGenerator ? window.PspGenerator.charsets : null;
+    if (mode === 'uuid' || !sets) { target.textContent = pw; return; }
+    target.textContent = '';
+    for (var i = 0; i < pw.length; i++) {
+      var ch = pw[i];
+      var cls = sets.upper.indexOf(ch) !== -1 ? 'c-upper'
+        : sets.digits.indexOf(ch) !== -1 ? 'c-digit'
+        : sets.symbols.indexOf(ch) !== -1 ? 'c-symbol' : '';
+      if (cls === '') {
+        target.appendChild(document.createTextNode(ch));
+      } else {
+        var span = document.createElement('span');
+        span.className = cls;
+        span.textContent = ch;
+        target.appendChild(span);
+      }
+    }
+  }
+
   function render(data) {
     current = data.passwords;
     // Only the bookmark's own name, so a browser bookmark saved from this
@@ -58,7 +82,7 @@
       var li = document.createElement('li');
       var span = document.createElement('span');
       span.className = 'bm-password';
-      span.textContent = pw;
+      renderPassword(span, pw, data.mode);
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn-outline';

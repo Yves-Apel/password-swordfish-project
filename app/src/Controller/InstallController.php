@@ -41,6 +41,9 @@ final class InstallController
     /** Characters of the installation code (no 0/O, 1/I/L). */
     private const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
+    /** Hosts where http:// is accepted for the address (local tests). */
+    private const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
+
     public static function codeFile(): string
     {
         return PSP_STORAGE . '/install-code.txt';
@@ -269,11 +272,26 @@ final class InstallController
         }
     }
 
+    /**
+     * Address suggested in the form. The scheme of the current request is
+     * not trusted: the installer may be opened over http://, or the host
+     * may not tell PHP about HTTPS. Only local test hosts keep http://;
+     * everything else is suggested with https://, as the form requires.
+     */
+    public static function suggestedUrl(string $base): string
+    {
+        $host = (string) parse_url($base, PHP_URL_HOST);
+        if (in_array($host, self::LOCAL_HOSTS, true)) {
+            return $base;
+        }
+        return (string) preg_replace('~^http://~i', 'https://', $base);
+    }
+
     /** @return array<string, mixed> */
     private function defaults(): array
     {
         return [
-            'app_url'         => Url::base(),
+            'app_url'         => self::suggestedUrl(Url::base()),
             'default_lang'    => Lang::current(),
             'db_host'         => 'localhost',
             'db_port'         => '3306',
@@ -341,7 +359,7 @@ final class InstallController
         $errors = [];
         $scheme = parse_url($v['app_url'], PHP_URL_SCHEME);
         $host = (string) parse_url($v['app_url'], PHP_URL_HOST);
-        $local = in_array($host, ['localhost', '127.0.0.1'], true);
+        $local = in_array($host, self::LOCAL_HOSTS, true);
         if (!filter_var($v['app_url'], FILTER_VALIDATE_URL) || ($scheme !== 'https' && !($local && $scheme === 'http'))) {
             $errors[] = Lang::t('install.error_url');
         }

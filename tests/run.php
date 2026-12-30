@@ -449,6 +449,11 @@ if (!$codeFileExisted) {
     @unlink($IC::codeFile());
 }
 check('F17 installer: without the file nothing matches', is_file($IC::codeFile()) || !$IC::codeMatches((string) $code));
+check('installer: the address is suggested with https:// (1.3.1)', $IC::suggestedUrl('http://example.com') === 'https://example.com'
+    && $IC::suggestedUrl('http://example.com/psp') === 'https://example.com/psp'
+    && $IC::suggestedUrl('https://example.org') === 'https://example.org'
+    && $IC::suggestedUrl('http://localhost:8080') === 'http://localhost:8080'
+    && $IC::suggestedUrl('http://127.0.0.1') === 'http://127.0.0.1');
 
 // F30: logos drawn anew (metadata and appended data removed), when GD is there.
 if (function_exists('imagecreatetruecolor')) {

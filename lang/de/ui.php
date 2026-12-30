@@ -694,7 +694,7 @@ return [
     'admin.mailbox.enabled' => 'Mail-Befehle einschalten',
     'admin.mailbox.enabled_hint' => 'Geht erst, wenn das Postfach in config/config.php eingetragen ist. Ausgeschaltet wird das Postfach nicht abgerufen.',
     'admin.mailbox.address' => 'Adresse für Befehle',
-    'admin.mailbox.address_hint' => 'Diese Adresse sehen die User in ihrem Konto. Leer lassen, wenn sie dem Benutzernamen unten entspricht.',
+    'admin.mailbox.address_hint' => 'Diese Adresse sehen die User in ihrem Konto. Leer lassen, wenn sie dem Benutzernamen oben entspricht.',
     'admin.mailbox.host' => 'IMAP-Server',
     'admin.mailbox.enc_ssl' => 'SSL/TLS (Port 993)',
     'admin.mailbox.enc_tls' => 'STARTTLS (Port 143)',

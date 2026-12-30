@@ -5,6 +5,44 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] – 2026-12-30
+
+### Security
+
+- **PHPMailer 7.5.0 → 7.5.3.** 7.5.2 fixes a denial of service
+  (GHSA-p23h-7qxh-jj2j, moderate): an endless loop when encoding headers
+  in the Japanese and Korean ISO-2022 character sets. This software sends
+  every mail in UTF-8 and is therefore not affected; the update is made
+  anyway. The two versions also fix smaller bugs, among them: SMTP
+  servers that announce `STARTTLS` or `AUTH` in lower case are now
+  recognised.
+
+### Changed
+
+- **Bookmark page: passwords are coloured** like the main password of the
+  generator (upper case green, digits gold, symbols violet), so they are
+  easier to read and type. UUIDs stay plain, as everywhere.
+- README screenshots renewed with 1.3.1 (the bookmark page now shows the
+  colours).
+
+### Fixed
+
+- **Installer: the suggested address now starts with `https://`.** The
+  field "Address of this installation" took the scheme of the current
+  request, so it showed `http://…` when the installer was opened over
+  http:// or the host did not report HTTPS to PHP – although the hint and
+  the check ask for `https://`. Only local test hosts (`localhost`,
+  `127.0.0.1`) keep `http://`.
+- **Installer: hint for the address of the system mailbox.** It said the
+  user name is "below"; the field is above it.
+
+### Updating
+
+Upload `app/`, `lang/`, `public/assets/`, `vendor/`, `CHANGELOG.md` and
+`docs/`, replacing the old ones. Never overwrite `config/config.php` or
+`storage/`. The database needs no update, and nothing has to be done
+afterwards.
+
 ## [1.3.0] – 2026-12-08
 
 Enterprise mode: the company key is renewed when a super admin leaves.

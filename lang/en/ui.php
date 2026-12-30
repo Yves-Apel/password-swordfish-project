@@ -695,7 +695,7 @@ return [
     'admin.mailbox.enabled' => 'Turn on mail commands',
     'admin.mailbox.enabled_hint' => 'Possible once the mailbox is set up in config/config.php. When off, the mailbox is not read.',
     'admin.mailbox.address' => 'Address for commands',
-    'admin.mailbox.address_hint' => 'Users see this address in their account. Leave empty if it is the same as the user name below.',
+    'admin.mailbox.address_hint' => 'Users see this address in their account. Leave empty if it is the same as the user name above.',
     'admin.mailbox.host' => 'IMAP server',
     'admin.mailbox.enc_ssl' => 'SSL/TLS (port 993)',
     'admin.mailbox.enc_tls' => 'STARTTLS (port 143)',

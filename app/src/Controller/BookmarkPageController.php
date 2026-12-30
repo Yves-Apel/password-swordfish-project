@@ -41,7 +41,7 @@ final class BookmarkPageController extends Controller
     public function show(): never
     {
         Response::noStore();
-        View::page('bookmark/page', ['scripts' => ['js/bookmark-page.js'], 'wide' => true, 'title' => 'bookmark.title', 'hideLang' => true, 'compactLogo' => true], 'layout/public', 200);
+        View::page('bookmark/page', ['scripts' => ['js/generator.js', 'js/bookmark-page.js'], 'wide' => true, 'title' => 'bookmark.title', 'hideLang' => true, 'compactLogo' => true], 'layout/public', 200);
     }
 
     public function generate(): void
@@ -89,6 +89,8 @@ final class BookmarkPageController extends Controller
             'ok'        => true,
             'name'      => $name,
             'passwords' => $passwords,
+            // Lets the page colour passwords but not UUIDs (1.3.1).
+            'mode'      => (string) ($options['mode'] ?? 'random'),
             'bits'      => (int) round(Passwords::entropy($options)),
             'saved'     => Lang::t('bookmark.saved'),
         ]);

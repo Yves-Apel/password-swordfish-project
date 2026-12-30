@@ -539,9 +539,9 @@ strong + .chip { margin-left: 6px; }
 }
 .pw-output.is-words, .pw-list span.is-words { word-break: normal; overflow-wrap: anywhere; }
 .pw-output.is-words { font-size: 1.45rem; }
-.pw-output .c-upper, .tile-sample.c-upper { color: var(--c-upper); }
-.pw-output .c-digit, .tile-sample.c-digit { color: var(--c-digit); }
-.pw-output .c-symbol, .tile-sample.c-symbol { color: var(--c-symbol); }
+.pw-output .c-upper, .bm-password .c-upper, .tile-sample.c-upper { color: var(--c-upper); }
+.pw-output .c-digit, .bm-password .c-digit, .tile-sample.c-digit { color: var(--c-digit); }
+.pw-output .c-symbol, .bm-password .c-symbol, .tile-sample.c-symbol { color: var(--c-symbol); }
 .pw-line .btn { flex: none; }
 @media (max-width: 520px) {
   .pw-output { font-size: 1.35rem; }
